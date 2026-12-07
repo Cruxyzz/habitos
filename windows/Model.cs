@@ -51,6 +51,7 @@ namespace Habitos
                         Start = OwnerStart;
                         if (EnsureV3(state)) changed = true;
                         if (EnsureV4(state)) changed = true;
+                        if (EnsureV5(state)) changed = true;
                     }
                     else
                     {
@@ -216,6 +217,126 @@ namespace Habitos
             return changed;
         }
 
+        const long V5T = 1796670000000L;
+
+        static Dictionary<string, object> Notes(params string[] kv)
+        {
+            var o = new Dictionary<string, object>();
+            for (int i = 0; i + 1 < kv.Length; i += 2) o[kv[i]] = kv[i + 1];
+            return o;
+        }
+
+        static object[] Arr(params int[] v) { return v.Cast<object>().ToArray(); }
+
+        static Dictionary<string, object> Bump(Dictionary<string, object> h) { h["t"] = Math.Max(L(h, "t") + 1, V5T); return h; }
+
+        static Dictionary<string, object> Get(Dictionary<string, object> coll, string id)
+        {
+            object o; return coll.TryGetValue(id, out o) ? o as Dictionary<string, object> : null;
+        }
+
+        // Rotina de férias (a partir de 07/12/2026): estudo de manhã e à tarde, academia, leitura e limite de jogos.
+        // Igual ao celular (mesmos ids e carimbo), então a sincronização não duplica.
+        static bool EnsureV5(Dictionary<string, object> s)
+        {
+            var hs = (Dictionary<string, object>)s["habits"];
+            if (hs.ContainsKey("academia")) return false;
+            int[] all = { 0, 1, 2, 3, 4, 5, 6 }, segSab = { 1, 2, 3, 4, 5, 6 }, segSex = { 1, 2, 3, 4, 5 };
+            Dictionary<string, object> h;
+
+            h = Get(hs, "acordar");
+            if (h == null) { h = H("acordar", "", 0, all, "", 0, ""); hs["acordar"] = h; }
+            h["title"] = "Acordar cedo"; h["time"] = "06:00"; h["days"] = Arr(all); h["color"] = "laranja";
+            h["note"] = "Sem celular na cama · levantar na hora"; h["times"] = Notes("0", "08:00"); h.Remove("notes");
+            Bump(h);
+
+            h = Get(hs, "devocional");
+            if (h == null) { h = H("devocional", "Devocional", 1, all, "", 0, ""); hs["devocional"] = h; }
+            h["time"] = "06:05"; h["dur"] = 25; h["days"] = Arr(all); h["note"] = "Depois de acordar e fazer o básico";
+            h["times"] = Notes("0", "08:05"); h.Remove("notes");
+            Bump(h);
+
+            h = Get(hs, "concurso");
+            if (h != null)
+            {
+                h["title"] = "Estudo · manhã"; h["time"] = "08:00"; h["dur"] = 240; h["days"] = Arr(segSab); h["color"] = "azul";
+                h["note"] = "Blocos de 50 min + 10 de pausa";
+                h["notes"] = Notes(
+                    "1", "Português · teoria e questões",
+                    "2", "Raciocínio lógico e matemático",
+                    "3", "Legislação: Lei Orgânica, Estatuto e Regimento",
+                    "4", "Específicos: {esp}",
+                    "5", "Revisão: Português e Raciocínio",
+                    "6", "Simulado ou revisão geral");
+                h.Remove("times");
+                Bump(h);
+            }
+
+            h = H("concurso2", "Estudo · tarde", 2, segSex, "14:00", 0, "Questões do que estudou");
+            h["order"] = 2.2; h["dur"] = 120; h["color"] = "ciano"; h["from"] = "2026-12-07";
+            h["notes"] = Notes(
+                "1", "Legislação municipal",
+                "2", "Específicos: {esp}",
+                "3", "Português · questões",
+                "4", "Raciocínio lógico · questões",
+                "5", "Específicos · questões");
+            h["t"] = V5T;
+            hs["concurso2"] = h;
+
+            h = Get(hs, "escola");
+            if (h != null) { h["until"] = "2026-12-06"; Bump(h); }
+
+            h = H("descanso", "Descanso depois do almoço", 2, segSex, "13:00", 0, "Se cochilar, no máximo 30 min · nada de cochilo depois das 18h");
+            h["order"] = 2.4; h["dur"] = 60; h["color"] = "verde"; h["remind"] = false; h["from"] = "2026-12-07"; h["t"] = V5T;
+            hs["descanso"] = h;
+
+            h = Get(hs, "leitura");
+            if (h == null) { h = H("leitura", "Leitura", 7, all, "", 0, ""); hs["leitura"] = h; }
+            h["time"] = "16:00"; h["dur"] = 60; h["days"] = Arr(all); h["note"] = "Livro · 1 hora"; h.Remove("notes"); h.Remove("times");
+            Bump(h);
+
+            h = H("academia", "Academia", 4, segSab, "17:00", 0, "");
+            h["order"] = 4.5; h["dur"] = 60; h["color"] = "laranja"; h["from"] = "2026-12-07"; h["t"] = V5T;
+            hs["academia"] = h;
+
+            h = H("jogos", "Jogos no limite de 2 h", 6, all, "19:30", 0, "Parar às 21:30");
+            h["order"] = 6.5; h["dur"] = 120; h["color"] = "roxo"; h["from"] = "2026-12-07"; h["t"] = V5T;
+            h["times"] = Notes("6", "14:00"); h["notes"] = Notes("6", "Tarde livre · igreja às 20:00");
+            hs["jogos"] = h;
+
+            h = Get(hs, "telas");
+            if (h != null) { h["title"] = "Celular fora do quarto"; h["time"] = "22:30"; h["note"] = "Luz baixa · preparar o dia seguinte"; h.Remove("notes"); Bump(h); }
+
+            h = Get(hs, "dormir");
+            if (h != null) { h["time"] = "23:00"; h["lead"] = 0; h.Remove("times"); Bump(h); }
+
+            var ts = (Dictionary<string, object>)s["tasks"];
+            var e = Get(ts, "e_aula");
+            if (e != null) { e["until"] = "2026-12-06"; Bump(e); }
+
+            var ins = Get(ts, "c_inscricao");
+            if (ins != null && !Bool(ins, "done", false))
+            {
+                ins["title"] = "Fazer a inscrição no concurso (fecha 07/12 às 23h59)"; ins["date"] = "2026-12-07"; ins["time"] = "19:00";
+                ins["note"] = "concursos.furb.br · Assistente Administrativo · nível médio";
+                Bump(ins);
+            }
+            var nt = new[] {
+                new[] {"t_material", "Separar o material de estudo", "2026-12-08", "", "Edital (Anexo IV), apostila ou PDFs e um banco de questões"},
+                new[] {"t_leis", "Baixar as leis da Legislação Municipal", "2026-12-08", "", "Lei Orgânica, LC 8/2003, Resolução 05/1992 e Lei 2.665/2023"},
+                new[] {"t_sim1", "Simulado 1 · prova completa", "2027-01-02", "08:00", "Cronometrar · corrigir os erros no domingo"},
+                new[] {"t_sim2", "Simulado 2 · prova completa", "2027-01-16", "08:00", "Cronometrar · corrigir os erros no domingo"},
+            };
+            foreach (var x in nt)
+            {
+                if (ts.ContainsKey(x[0])) continue;
+                var t = T(x[0], x[1], x[2], x[3], x[4]);
+                t["t"] = V5T;
+                ts[x[0]] = t;
+            }
+            return true;
+        }
+
         public static readonly string[][] Suggestions = {
             new[] {"Beber 2 L de água", "", "azul", "0123456"},
             new[] {"Arrumar a cama", "07:00", "ciano", "0123456"},
@@ -273,7 +394,7 @@ namespace Habitos
                         if (!mine.TryGetValue(kv.Key, out m) || L(t, "t") >= L((Dictionary<string, object>)m, "t")) mine[kv.Key] = t;
                     }
                 }
-                if (IsOwner(s)) { Start = OwnerStart; EnsureV3(s); EnsureV4(s); }
+                if (IsOwner(s)) { Start = OwnerStart; EnsureV3(s); EnsureV4(s); EnsureV5(s); }
                 Save();
             }
             Notify();
@@ -353,6 +474,13 @@ namespace Habitos
             return ParseTime(t);
         }
 
+        // Fim do hábito em minutos (início + duração), ou -1.
+        public static int EndOf(Dictionary<string, object> h, DateTime d)
+        {
+            int t = TimeOf(h, d), dur = (int)L(h, "dur");
+            return t >= 0 && dur > 0 ? t + dur : -1;
+        }
+
         public static string NoteOf(Dictionary<string, object> h, DateTime d)
         {
             var n = Str(h, "note");
@@ -366,8 +494,10 @@ namespace Habitos
             int t = TimeOf(h, d);
             var note = NoteOf(h, d);
             if (Str(h, "id") == "dormir" && t >= 0) return "Meta: até " + HHMM(t);
-            if (t >= 0 && note.Length > 0) return HHMM(t) + " · " + note;
-            if (t >= 0) return HHMM(t);
+            int e = EndOf(h, d);
+            string tm = t < 0 ? "" : e >= 0 ? HHMM(t) + "–" + HHMM(e) : HHMM(t);
+            if (tm != "" && note.Length > 0) return tm + " · " + note;
+            if (tm != "") return tm;
             return note;
         }
 
@@ -394,8 +524,9 @@ namespace Habitos
             var days = Days(e);
             if (days.Length > 0)
             {
-                var from = Str(e, "from");
+                var from = Str(e, "from"); var until = Str(e, "until");
                 if (from != "" && d < ParseDate(from)) return false;
+                if (until != "" && d > ParseDate(until)) return false;
                 return days.Contains((int)d.DayOfWeek);
             }
             return Str(e, "date") == Key(d);
@@ -485,7 +616,7 @@ namespace Habitos
                 var id = Str(h, "id");
                 outl.Add(new Item
                 {
-                    Kind = "h", Id = id, Title = Str(h, "title"), Sub = HabitSub(h, date), Minutes = TimeOf(h, date),
+                    Kind = "h", Id = id, Title = Str(h, "title"), Sub = HabitSub(h, date), Minutes = TimeOf(h, date), End = EndOf(h, date),
                     Done = Marked(date, id), Streak = date == today ? Streak(h) : 0, Color = ColorKey(h)
                 });
             }
@@ -526,6 +657,42 @@ namespace Habitos
                 PutTask(t);
             }
             else SetMark(date, id, !Marked(date, id));
+        }
+
+        // ---------- foco (blocos de 50 min) ----------
+
+        public static int FocusCount(DateTime d)
+        {
+            var m = MarkObj("foco|" + Key(d));
+            return m == null ? 0 : (int)L(m, "n");
+        }
+
+        public static void AddFocus(DateTime d)
+        {
+            PutMark("foco|" + Key(d), new Dictionary<string, object> { { "v", true }, { "n", FocusCount(d) + 1 } });
+        }
+
+        // Item acontecendo agora (com início e fim), ou null.
+        public static Item Current(List<Item> items, int nowMin)
+        {
+            Item best = null;
+            foreach (var it in items)
+            {
+                if (it.Minutes < 0 || it.End <= it.Minutes || it.Done) continue;
+                if (nowMin >= it.Minutes && nowMin < it.End && (best == null || it.Minutes >= best.Minutes)) best = it;
+            }
+            return best;
+        }
+
+        public static Item Upcoming(List<Item> items, int nowMin)
+        {
+            return items.FirstOrDefault(it => it.Minutes > nowMin && !it.Done && !it.Overdue);
+        }
+
+        public static string Duration(int min)
+        {
+            if (min < 60) return min + " min";
+            return (min / 60) + " h" + (min % 60 == 0 ? "" : " " + (min % 60).ToString("00"));
         }
 
         public static int[] Progress(DateTime d)
@@ -719,7 +886,9 @@ namespace Habitos
             "Administração Pública e Direito Administrativo", "Administração Pública e Direito Administrativo",
             "Redação oficial, protocolo, arquivo e documentos", "Licitações, contratos, almoxarifado e patrimônio",
             "Orçamento público, empenho, liquidação e pagamento", "Gestão de pessoas, folha e atendimento ao público",
-            "Informática, segurança da informação e LGPD" };
+            "Informática, segurança da informação e LGPD",
+            "Administração Pública e Direito Administrativo (revisão)",
+            "Redação oficial, protocolo e arquivo (revisão)" };
 
         public static string EspTopic(DateTime d)
         {

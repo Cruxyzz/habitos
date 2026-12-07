@@ -16,6 +16,8 @@ public class AlarmReceiver extends BroadcastReceiver {
                         Reminders.markDone(c, it);
                         Sync.blocking(c);
                         WidgetProvider.refreshAll(c);
+                    } else if (Focus.ACTION.equals(a)) {
+                        if (Focus.phaseEnded(c)) { Sync.blocking(c); WidgetProvider.refreshAll(c); }
                     } else if (Reminders.ACTION_FIRE.equals(a)) {
                         Sync.blocking(c);
                         Reminders.fire(c, it.getStringExtra("key"));

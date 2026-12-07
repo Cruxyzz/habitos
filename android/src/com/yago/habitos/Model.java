@@ -54,6 +54,7 @@ public final class Model {
             START = OWNER_START;
             if (ensureV3(state)) changed = true;
             if (ensureV4(state)) changed = true;
+            if (ensureV5(state)) changed = true;
         } else {
             String st = prefs(c).getString("start", "");
             if (st.isEmpty()) { st = today(); prefs(c).edit().putString("start", st).apply(); }
@@ -229,6 +230,129 @@ public final class Model {
         return changed;
     }
 
+    static final long V5_T = 1796670000000L;
+
+    static JSONObject notes(String... kv) throws JSONException {
+        JSONObject o = new JSONObject();
+        for (int i = 0; i + 1 < kv.length; i += 2) o.put(kv[i], kv[i + 1]);
+        return o;
+    }
+
+    static JSONArray arr(int... v) {
+        JSONArray a = new JSONArray();
+        for (int x : v) a.put(x);
+        return a;
+    }
+
+    /** Altera um hábito existente uma vez, com carimbo fixo (o PC faz igual, então a sincronização não briga). */
+    static JSONObject bump(JSONObject h) throws JSONException {
+        h.put("t", Math.max(h.optLong("t") + 1, V5_T));
+        return h;
+    }
+
+    /** Rotina de férias (a partir de 07/12/2026): estudo de manhã e à tarde, academia, leitura e limite de jogos. */
+    static boolean ensureV5(JSONObject s) {
+        try {
+            JSONObject hs = s.getJSONObject("habits");
+            if (hs.has("academia")) return false;
+            int[] all = {0, 1, 2, 3, 4, 5, 6}, seg_sab = {1, 2, 3, 4, 5, 6}, seg_sex = {1, 2, 3, 4, 5};
+            JSONObject h;
+
+            h = hs.optJSONObject("acordar");
+            if (h == null) { h = habit("acordar", "", 0, all, "", 0, ""); hs.put("acordar", h); }
+            h.put("title", "Acordar cedo").put("time", "06:00").put("days", arr(all)).put("color", "laranja")
+                    .put("note", "Sem celular na cama · levantar na hora").put("times", notes("0", "08:00")).remove("notes");
+            bump(h);
+
+            h = hs.optJSONObject("devocional");
+            if (h == null) { h = habit("devocional", "Devocional", 1, all, "", 0, ""); hs.put("devocional", h); }
+            h.put("time", "06:05").put("dur", 25).put("days", arr(all)).put("note", "Depois de acordar e fazer o básico")
+                    .put("times", notes("0", "08:05")).remove("notes");
+            bump(h);
+
+            h = hs.optJSONObject("concurso");
+            if (h != null) {
+                h.put("title", "Estudo · manhã").put("time", "08:00").put("dur", 240).put("days", arr(seg_sab)).put("color", "azul")
+                        .put("note", "Blocos de 50 min + 10 de pausa")
+                        .put("notes", notes(
+                                "1", "Português · teoria e questões",
+                                "2", "Raciocínio lógico e matemático",
+                                "3", "Legislação: Lei Orgânica, Estatuto e Regimento",
+                                "4", "Específicos: {esp}",
+                                "5", "Revisão: Português e Raciocínio",
+                                "6", "Simulado ou revisão geral"));
+                h.remove("times");
+                bump(h);
+            }
+
+            h = habit("concurso2", "Estudo · tarde", 2.2, seg_sex, "14:00", 0, "Questões do que estudou");
+            h.put("dur", 120).put("color", "ciano").put("from", "2026-12-07").put("notes", notes(
+                    "1", "Legislação municipal",
+                    "2", "Específicos: {esp}",
+                    "3", "Português · questões",
+                    "4", "Raciocínio lógico · questões",
+                    "5", "Específicos · questões"));
+            h.put("t", V5_T);
+            hs.put("concurso2", h);
+
+            h = hs.optJSONObject("escola");
+            if (h != null) { h.put("until", "2026-12-06"); bump(h); }
+
+            h = habit("descanso", "Descanso depois do almoço", 2.4, seg_sex, "13:00", 0, "Se cochilar, no máximo 30 min · nada de cochilo depois das 18h");
+            h.put("dur", 60).put("color", "verde").put("remind", false).put("from", "2026-12-07").put("t", V5_T);
+            hs.put("descanso", h);
+
+            h = hs.optJSONObject("leitura");
+            if (h == null) { h = habit("leitura", "Leitura", 7, all, "", 0, ""); hs.put("leitura", h); }
+            h.put("time", "16:00").put("dur", 60).put("days", arr(all)).put("note", "Livro · 1 hora").remove("notes");
+            h.remove("times");
+            bump(h);
+
+            h = habit("academia", "Academia", 4.5, seg_sab, "17:00", 0, "");
+            h.put("dur", 60).put("color", "laranja").put("from", "2026-12-07").put("t", V5_T);
+            hs.put("academia", h);
+
+            h = habit("jogos", "Jogos no limite de 2 h", 6.5, all, "19:30", 0, "Parar às 21:30");
+            h.put("dur", 120).put("color", "roxo").put("from", "2026-12-07").put("t", V5_T);
+            h.put("times", notes("6", "14:00")).put("notes", notes("6", "Tarde livre · igreja às 20:00"));
+            hs.put("jogos", h);
+
+            h = hs.optJSONObject("telas");
+            if (h != null) {
+                h.put("title", "Celular fora do quarto").put("time", "22:30").put("note", "Luz baixa · preparar o dia seguinte").remove("notes");
+                bump(h);
+            }
+
+            h = hs.optJSONObject("dormir");
+            if (h != null) { h.put("time", "23:00").put("lead", 0).remove("times"); bump(h); }
+
+            JSONObject ts = s.getJSONObject("tasks");
+            JSONObject e = ts.optJSONObject("e_aula");
+            if (e != null) { e.put("until", "2026-12-06"); bump(e); }
+
+            JSONObject ins = ts.optJSONObject("c_inscricao");
+            if (ins != null && !ins.optBoolean("done")) {
+                ins.put("title", "Fazer a inscrição no concurso (fecha 07/12 às 23h59)").put("date", "2026-12-07").put("time", "19:00")
+                        .put("note", "concursos.furb.br · Assistente Administrativo · nível médio");
+                bump(ins);
+            }
+            String[][] nt = {
+                    {"t_material", "Separar o material de estudo", "2026-12-08", "", "Edital (Anexo IV), apostila ou PDFs e um banco de questões"},
+                    {"t_leis", "Baixar as leis da Legislação Municipal", "2026-12-08", "", "Lei Orgânica, LC 8/2003, Resolução 05/1992 e Lei 2.665/2023"},
+                    {"t_sim1", "Simulado 1 · prova completa", "2027-01-02", "08:00", "Cronometrar · corrigir os erros no domingo"},
+                    {"t_sim2", "Simulado 2 · prova completa", "2027-01-16", "08:00", "Cronometrar · corrigir os erros no domingo"},
+            };
+            for (String[] x : nt) {
+                if (ts.has(x[0])) continue;
+                JSONObject t = task(x[0], x[1], x[2], x[3], x[4]);
+                t.put("t", V5_T);
+                ts.put(x[0], t);
+            }
+        } catch (JSONException ignored) {
+        }
+        return true;
+    }
+
     /** Traz as marcações da versão 1 do app (ids antigos). */
     static void migrateOld(Context c, JSONObject s) {
         SharedPreferences p = prefs(c);
@@ -267,7 +391,7 @@ public final class Model {
                 }
             }
         }
-        if (isOwner(s)) { START = OWNER_START; ensureV3(s); ensureV4(s); }
+        if (isOwner(s)) { START = OWNER_START; ensureV3(s); ensureV4(s); ensureV5(s); }
         save(c);
     }
 
@@ -362,6 +486,12 @@ public final class Model {
         return parseTime(t);
     }
 
+    /** Fim do hábito em minutos (início + duração), ou -1. */
+    public static int endOf(JSONObject h, String date) {
+        int t = timeOf(h, date), dur = h.optInt("dur", 0);
+        return t >= 0 && dur > 0 ? t + dur : -1;
+    }
+
     public static String noteOf(JSONObject h, String date) {
         String n = h.optString("note", "");
         JSONObject notes = h.optJSONObject("notes");
@@ -374,8 +504,10 @@ public final class Model {
         int t = timeOf(h, date);
         String note = noteOf(h, date);
         if ("dormir".equals(h.optString("id")) && t >= 0) return "Meta: até " + hhmm(t);
-        if (t >= 0 && !note.isEmpty()) return hhmm(t) + " · " + note;
-        if (t >= 0) return hhmm(t);
+        int e = endOf(h, date);
+        String tm = t < 0 ? "" : e >= 0 ? hhmm(t) + "–" + hhmm(e) : hhmm(t);
+        if (!tm.isEmpty() && !note.isEmpty()) return tm + " · " + note;
+        if (!tm.isEmpty()) return tm;
         return note;
     }
 
@@ -419,8 +551,9 @@ public final class Model {
     public static boolean eventOn(JSONObject e, String date) {
         JSONArray d = e.optJSONArray("days");
         if (d != null && d.length() > 0) {
-            String from = e.optString("from", "");
+            String from = e.optString("from", ""), until = e.optString("until", "");
             if (!from.isEmpty() && date.compareTo(from) < 0) return false;
+            if (!until.isEmpty() && date.compareTo(until) > 0) return false;
             int w = dow(date);
             for (int i = 0; i < d.length(); i++) if (d.optInt(i, -1) == w) return true;
             return false;
@@ -509,6 +642,7 @@ public final class Model {
             it.title = h.optString("title");
             it.sub = habitSubtitle(h, date);
             it.minutes = timeOf(h, date);
+            it.end = endOf(h, date);
             it.done = isMarked(c, date, it.id);
             if (date.equals(today)) it.streak = streak(c, h);
             it.color = colorKey(h);
@@ -572,6 +706,43 @@ public final class Model {
         } else {
             setMark(c, date, id, !isMarked(c, date, id));
         }
+    }
+
+    // ---------------- foco (blocos de 50 min) ----------------
+
+    public static int focusCount(Context c, String date) {
+        JSONObject m = get(c).optJSONObject("marks").optJSONObject("foco|" + date);
+        return m == null ? 0 : m.optInt("n", 0);
+    }
+
+    public static synchronized void addFocus(Context c, String date) {
+        try {
+            get(c).getJSONObject("marks").put("foco|" + date,
+                    new JSONObject().put("v", true).put("n", focusCount(c, date) + 1).put("t", System.currentTimeMillis()));
+        } catch (JSONException ignored) {
+        }
+        save(c);
+    }
+
+    /** Item que está acontecendo agora (com início e fim), ou null. */
+    public static Item current(List<Item> items, int nowMin) {
+        Item best = null;
+        for (Item it : items) {
+            if (it.minutes < 0 || it.end <= it.minutes || it.done) continue;
+            if (nowMin >= it.minutes && nowMin < it.end && (best == null || it.minutes >= best.minutes)) best = it;
+        }
+        return best;
+    }
+
+    /** Próximo item com horário que ainda não começou e não foi feito, ou null. */
+    public static Item upcoming(List<Item> items, int nowMin) {
+        for (Item it : items) if (it.minutes > nowMin && !it.done && !it.overdue) return it;
+        return null;
+    }
+
+    public static String duration(int min) {
+        if (min < 60) return min + " min";
+        return (min / 60) + " h" + (min % 60 == 0 ? "" : " " + pad(min % 60));
     }
 
     public static int[] progress(Context c, String date) {
@@ -789,6 +960,8 @@ public final class Model {
             "Orçamento público, empenho, liquidação e pagamento",
             "Gestão de pessoas, folha e atendimento ao público",
             "Informática, segurança da informação e LGPD",
+            "Administração Pública e Direito Administrativo (revisão)",
+            "Redação oficial, protocolo e arquivo (revisão)",
     };
 
     public static String espTopic(String date) {

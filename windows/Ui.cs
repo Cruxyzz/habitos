@@ -125,7 +125,9 @@ namespace Habitos
         DateTime lastToday = DateTime.Today;
         bool showFoot = true;
         List<string[]> sugg = new List<string[]>();
-        const int W = 330, TabsTop = 74, BodyTop = 116, RowH = 40, SecH = 26, FootH = 96;
+        const int W = 330, TabsTop = 74, BodyTop = 116, RowH = 40, SecH = 26, FootH = 96, NowLineH = 18;
+        Model.Item cur, upc;
+        int cardH;
 
         public DesktopWidget()
         {
@@ -204,8 +206,9 @@ namespace Habitos
         {
             if (DateTime.Today > sel && sel == lastToday) sel = DateTime.Today;
             lastToday = DateTime.Today;
-            items = Model.ItemsFor(sel).OrderBy(Group).ThenBy(i => i.Done ? 1 : 0).ThenBy(i => i.Minutes < 0 ? 100000 : i.Minutes).ToList();
+            items = Model.ItemsFor(sel);
             next = sel == DateTime.Today ? Model.NextTask() : null;
+            if (next != null && Model.Str(next, "date") == Model.Key(DateTime.Today)) next = null;
             int h;
             if (mode == "dinheiro") h = MoneyHeight();
             else if (mode == "resumo") h = Theme.P(BodyTop + 160 + Model.Habits().Count * 66 + 16);
@@ -218,9 +221,14 @@ namespace Habitos
             }
             else
             {
-                int groups = items.Select(Group).Distinct().Count();
-                h = Theme.P(BodyTop + 76 + 12) + (next != null ? Theme.P(62) : 0) + Theme.P(4)
-                    + groups * Theme.P(SecH) + Math.Max(1, items.Count) * Theme.P(RowH) + Theme.P(FootH) + Theme.P(14);
+                int nowMin = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
+                cur = sel == DateTime.Today ? Model.Current(items, nowMin) : null;
+                upc = sel == DateTime.Today ? Model.Upcoming(items, nowMin) : null;
+                cardH = FocusTimer.Active ? 112 : (cur != null || upc != null) ? 108 : 0;
+                int extra = (items.Any(i => i.Overdue) ? SecH : 0) + (items.Any(i => !i.Overdue && i.Minutes < 0) ? SecH : 0)
+                    + (sel == DateTime.Today && items.Any(i => !i.Overdue && i.Minutes >= 0) ? NowLineH : 0);
+                h = Theme.P(BodyTop + 76 + 10) + Theme.P(cardH) + (next != null ? Theme.P(40) : 0) + Theme.P(4)
+                    + Theme.P(extra) + Math.Max(1, items.Count) * Theme.P(RowH) + Theme.P(FootH) + Theme.P(14);
             }
             sugg = mode == "dia" && sel == DateTime.Today && Model.Habits().Count < 4
                 ? Model.Suggestions.Where(sg => !Model.Habits().Any(hh => Model.Str(hh, "title") == sg[0])).ToList() : new List<string[]>();
@@ -277,7 +285,7 @@ namespace Habitos
                 var rNext = new RectangleF(rPlus.X - bs * 0.8f - Theme.P(8), by, bs * 0.8f, bs);
                 var rPrev = new RectangleF(rNext.X - bs * 0.8f, by, bs * 0.8f, bs);
                 IconButton(g, rPrev, "prev", sel > Model.Start ? Theme.Muted : Theme.Line); Hit(rPrev, "btn_prev");
-                IconButton(g, rNext, "next", sel < today ? Theme.Muted : Theme.Line); Hit(rNext, "btn_next");
+                IconButton(g, rNext, "next", sel < today.AddDays(14) ? Theme.Muted : Theme.Line); Hit(rNext, "btn_next");
             }
 
             // Abas
@@ -316,30 +324,39 @@ namespace Habitos
             int left = p[1] - p[0];
             string headline = p[1] == 0 ? "Dia livre" : left == 0 ? "Tudo feito!" : p[0] == 0 ? "Vamos começar" : "Faltam " + left;
             float hx = rx + rs + Theme.P(16), hw = hero.Right - hx - Theme.P(10);
-            int ps = Model.PerfectStreak();
-            float ty = hero.Y + (ps > 0 ? Theme.P(10) : Theme.P(18));
+            int ps = Model.PerfectStreak(), fc = Model.FocusCount(sel);
+            string extra = (fc > 0 ? fc + (fc == 1 ? " bloco de foco" : " blocos de foco") : "") + (fc > 0 && ps > 0 ? " · " : "")
+                + (ps > 0 ? ps + (ps == 1 ? " dia" : " dias") + " com tudo feito" : "");
+            float ty = hero.Y + (extra != "" ? Theme.P(10) : Theme.P(18));
             using (var f = Theme.F(12f, true)) using (var b = new SolidBrush(Theme.Ink)) g.DrawString(headline, f, b, new RectangleF(hx, ty, hw, Theme.P(22)), FmtL);
             using (var f = Theme.F(9f)) using (var b = new SolidBrush(Theme.Muted)) g.DrawString(p[0] + " de " + p[1] + " hábitos e tarefas", f, b, new RectangleF(hx, ty + Theme.P(22), hw, Theme.P(18)), FmtL);
-            if (ps > 0) using (var f = Theme.F(8.5f, true)) using (var b = new SolidBrush(Theme.Accent))
-                g.DrawString(ps + (ps == 1 ? " dia seguido" : " dias seguidos") + " com tudo feito", f, b, new RectangleF(hx, ty + Theme.P(40), hw, Theme.P(18)), FmtL);
+            if (extra != "") using (var f = Theme.F(8.5f, true)) using (var b = new SolidBrush(Theme.Accent))
+                g.DrawString(extra, f, b, new RectangleF(hx, ty + Theme.P(40), hw, Theme.P(18)), FmtL);
 
-            float y = Theme.P(BodyTop + 76 + 12);
+            float y = Theme.P(BodyTop + 76 + 10);
+            int nowMin = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
+            if (cardH > 0)
+            {
+                var card = new RectangleF(Theme.P(10), y, w - Theme.P(20), Theme.P(cardH - 10));
+                if (FocusTimer.Active) PaintFocus(g, card); else PaintNow(g, card, nowMin);
+                y += Theme.P(cardH);
+            }
             if (next != null)
             {
-                var nr = new RectangleF(Theme.P(10), y, w - Theme.P(20), Theme.P(52));
-                using (var path = Theme.Round(nr, Theme.P(14))) using (var b = new SolidBrush(Alpha(Theme.Accent, 28))) g.FillPath(b, path);
+                var nr = new RectangleF(Theme.P(10), y, w - Theme.P(20), Theme.P(32));
+                using (var path = Theme.Round(nr, Theme.P(10))) using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, path);
                 var d = Model.Str(next, "date"); var tm = Model.Str(next, "time");
-                string when = Model.RelDay(d) + (tm != "" ? " · " + tm : "");
+                string when = Model.RelDay(d) + (tm != "" ? " " + tm : "");
                 float ww;
-                using (var f = Theme.F(8.5f, true)) using (var f2 = Theme.F(7.5f, true)) using (var b = new SolidBrush(Theme.Accent))
+                using (var f = Theme.F(8.5f, true)) using (var f2 = Theme.F(7f, true)) using (var b = new SolidBrush(Theme.Accent)) using (var bm = new SolidBrush(Theme.Muted))
                 {
                     ww = g.MeasureString(when, f).Width;
-                    g.DrawString(when, f, b, new RectangleF(nr.Right - ww - Theme.P(12), nr.Y, ww + 4, nr.Height), FmtL);
-                    g.DrawString("A SEGUIR", f2, b, nr.X + Theme.P(12), nr.Y + Theme.P(7));
+                    g.DrawString(when, f, b, new RectangleF(nr.Right - ww - Theme.P(10), nr.Y, ww + 4, nr.Height), FmtL);
+                    g.DrawString("PRAZO", f2, bm, new RectangleF(nr.X + Theme.P(10), nr.Y, Theme.P(44), nr.Height), FmtL);
                 }
-                using (var f = Theme.F(10f, true)) using (var b = new SolidBrush(Theme.Ink))
-                    g.DrawString(Model.Str(next, "title"), f, b, new RectangleF(nr.X + Theme.P(12), nr.Y + Theme.P(20), nr.Width - ww - Theme.P(36), Theme.P(24)), FmtL);
-                y += Theme.P(62);
+                using (var f = Theme.F(9.5f, true)) using (var b = new SolidBrush(Theme.Ink))
+                    g.DrawString(Model.Str(next, "title"), f, b, new RectangleF(nr.X + Theme.P(52), nr.Y, nr.Width - ww - Theme.P(70), nr.Height), FmtL);
+                y += Theme.P(40);
             }
             y += Theme.P(4);
 
@@ -370,69 +387,41 @@ namespace Habitos
             if (items.Count == 0)
                 using (var f = Theme.F(9.5f)) using (var b = new SolidBrush(Theme.Muted))
                     g.DrawString("Nada pra este dia. Clique em + pra criar.", f, b, pad - Theme.P(2), y + Theme.P(10));
-            int lastGroup = -1;
+            bool lateHead = false, freeHead = false, nowShown = sel != today;
             foreach (var it in items)
             {
-                int gr = Group(it);
-                if (gr != lastGroup)
+                if (it.Overdue && !lateHead)
                 {
                     if (y + Theme.P(SecH) + rh > listEnd + 1) break;
-                    lastGroup = gr;
-                    var grp = items.Where(i => Group(i) == gr).ToList();
-                    using (var f = Theme.F(7.5f, true)) using (var b = new SolidBrush(gr == 0 ? Theme.Late : Theme.Muted))
+                    lateHead = true;
+                    using (var f = Theme.F(7.5f, true)) using (var b = new SolidBrush(Theme.Late))
+                        g.DrawString("ATRASADAS", f, b, new RectangleF(pad - Theme.P(2), y, w, Theme.P(SecH)), FmtL);
+                    y += Theme.P(SecH);
+                }
+                if (!it.Overdue && it.Minutes >= 0 && !nowShown && it.Minutes > nowMin)
+                {
+                    NowLine(g, w, pad, y, nowMin); y += Theme.P(NowLineH); nowShown = true;
+                }
+                if (!it.Overdue && it.Minutes < 0 && !freeHead)
+                {
+                    if (!nowShown && items.Any(i => !i.Overdue && i.Minutes >= 0)) { NowLine(g, w, pad, y, nowMin); y += Theme.P(NowLineH); nowShown = true; }
+                    if (y + Theme.P(SecH) + rh > listEnd + 1) break;
+                    freeHead = true;
+                    var free = items.Where(i => !i.Overdue && i.Minutes < 0).ToList();
+                    using (var f = Theme.F(7.5f, true)) using (var b = new SolidBrush(Theme.Muted))
                     {
-                        g.DrawString(GroupNames[gr], f, b, new RectangleF(pad - Theme.P(2), y, w, Theme.P(SecH)), FmtL);
-                        if (gr != 1)
-                        {
-                            string c = grp.Count(i => i.Done) + "/" + grp.Count;
-                            var sz = g.MeasureString(c, f);
-                            g.DrawString(c, f, b, new RectangleF(w - pad - sz.Width, y, sz.Width + 2, Theme.P(SecH)), FmtL);
-                        }
+                        g.DrawString("SEM HORÁRIO", f, b, new RectangleF(pad - Theme.P(2), y, w, Theme.P(SecH)), FmtL);
+                        string c = free.Count(i => i.Done) + "/" + free.Count;
+                        var sz = g.MeasureString(c, f);
+                        g.DrawString(c, f, b, new RectangleF(w - pad - sz.Width, y, sz.Width + 2, Theme.P(SecH)), FmtL);
                     }
                     y += Theme.P(SecH);
                 }
                 if (y + rh > listEnd + 1) break;
-                var row = new RectangleF(Theme.P(8), y, w - Theme.P(16), rh - Theme.P(2));
-                string key = "item:" + it.Kind + ":" + it.Id;
-                HoverFill(g, row, key, Theme.P(10));
-                var col = it.Overdue ? Theme.Late : (it.Color == "" ? Theme.Accent : Model.ColorOf(it.Color));
-                float tx = pad + Theme.P(30), rxx = w - pad;
-
-                if (it.Kind == "e")
-                {
-                    using (var path = Theme.Round(new RectangleF(pad + Theme.P(6), y + Theme.P(8), Theme.P(4), rh - Theme.P(18)), Theme.P(2))) using (var b = new SolidBrush(col)) g.FillPath(b, path);
-                    string range = (it.Minutes >= 0 ? Model.HHMM(it.Minutes) : "") + (it.End >= 0 ? "–" + Model.HHMM(it.End) : "");
-                    int nowMin = DateTime.Now.Hour * 60 + DateTime.Now.Minute;
-                    bool now = sel == today && it.Minutes >= 0 && nowMin >= it.Minutes && nowMin < (it.End >= 0 ? it.End : it.Minutes + 60);
-                    using (var f = Theme.F(8.5f, now)) using (var b = new SolidBrush(now ? col : Theme.Muted))
-                    {
-                        string rt = now ? "agora · " + range : range;
-                        var sz = g.MeasureString(rt, f);
-                        rxx = w - pad - sz.Width;
-                        g.DrawString(rt, f, b, new RectangleF(rxx, y, sz.Width + 2, rh - Theme.P(2)), FmtL);
-                    }
-                    using (var f = Theme.F(10f, true)) using (var b = new SolidBrush(Theme.Ink))
-                        g.DrawString(it.Title, f, b, new RectangleF(tx, y, rxx - tx - Theme.P(8), rh - Theme.P(2)), FmtL);
-                }
-                else
-                {
-                    float cs = Theme.P(18);
-                    DrawColorCheck(g, new RectangleF(pad, y + (rh - cs) / 2 - Theme.P(1), cs, cs), it.Done, col, it.Kind == "t");
-                    string right = it.Overdue ? "atrasada" : (it.Streak >= 2 ? it.Streak + "d · " : "") + (it.Minutes >= 0 ? Model.HHMM(it.Minutes) : "");
-                    if (right.EndsWith(" · ")) right = right.Substring(0, right.Length - 3);
-                    if (right != "")
-                        using (var f = Theme.F(8.5f)) using (var b = new SolidBrush(it.Overdue ? Theme.Late : Theme.Muted))
-                        {
-                            var sz = g.MeasureString(right, f);
-                            rxx = w - pad - sz.Width;
-                            g.DrawString(right, f, b, new RectangleF(rxx, y, sz.Width + 2, rh - Theme.P(2)), FmtL);
-                        }
-                    using (var f = Theme.F(10f, !it.Done)) using (var fs = new Font(f, FontStyle.Strikeout)) using (var b = new SolidBrush(it.Done ? Theme.Faint : Theme.Ink))
-                        g.DrawString(it.Title, it.Done ? fs : f, b, new RectangleF(tx, y, rxx - tx - Theme.P(8), rh - Theme.P(2)), FmtL);
-                }
-                Hit(row, key);
+                PaintRow(g, it, w, pad, y, rh, nowMin, today);
                 y += rh;
             }
+            if (!nowShown && items.Any(i => !i.Overdue && i.Minutes >= 0) && y + Theme.P(NowLineH) <= listEnd + 1) NowLine(g, w, pad, y, nowMin);
 
             // Últimos 7 dias
             if (!showFoot) return;
@@ -469,6 +458,136 @@ namespace Habitos
                 using (var f = Theme.F(7.5f, i == 6)) using (var b = new SolidBrush(i == 6 ? Theme.Ink : Theme.Muted))
                     g.DrawString(Model.Dow1[(int)d.DayOfWeek], f, b, new RectangleF(cx - Theme.P(10), barTop + barH + Theme.P(2), Theme.P(20), Theme.P(16)), new StringFormat { Alignment = StringAlignment.Center });
             }
+        }
+
+        void NowLine(Graphics g, float w, float pad, float y, int nowMin)
+        {
+            string t = "agora · " + Model.HHMM(nowMin);
+            using (var f = Theme.F(7.5f, true)) using (var b = new SolidBrush(Theme.Accent))
+            {
+                var sz = g.MeasureString(t, f);
+                g.DrawString(t, f, b, new RectangleF(pad - Theme.P(2), y, sz.Width + 2, Theme.P(NowLineH)), FmtL);
+                using (var pen = new Pen(Theme.Accent, Math.Max(1.5f, 1.5f * Theme.S)))
+                    g.DrawLine(pen, pad + sz.Width + Theme.P(2), y + Theme.P(NowLineH) / 2, w - pad, y + Theme.P(NowLineH) / 2);
+            }
+        }
+
+        void PaintRow(Graphics g, Model.Item it, float w, float pad, float y, float rh, int nowMin, DateTime today)
+        {
+            var row = new RectangleF(Theme.P(8), y, w - Theme.P(16), rh - Theme.P(2));
+            string key = "item:" + it.Kind + ":" + it.Id;
+            HoverFill(g, row, key, Theme.P(10));
+            var col = it.Overdue ? Theme.Late : (it.Color == "" ? Theme.Accent : Model.ColorOf(it.Color));
+            bool isCur = cur != null && cur.Kind == it.Kind && cur.Id == it.Id;
+            if (isCur)
+                using (var path = Theme.Round(row, Theme.P(10))) using (var pen = new Pen(col, Math.Max(1.5f, 1.5f * Theme.S))) g.DrawPath(pen, path);
+            float tx = pad + Theme.P(30), rxx = w - pad;
+            string range = (it.Minutes >= 0 ? Model.HHMM(it.Minutes) : "") + (it.End >= 0 ? "–" + Model.HHMM(it.End) : "");
+
+            if (it.Kind == "e")
+            {
+                using (var path = Theme.Round(new RectangleF(pad + Theme.P(6), y + Theme.P(8), Theme.P(4), rh - Theme.P(18)), Theme.P(2))) using (var b = new SolidBrush(col)) g.FillPath(b, path);
+                using (var f = Theme.F(8.5f, isCur)) using (var b = new SolidBrush(isCur ? col : Theme.Muted))
+                {
+                    string rt = isCur ? "agora · " + range : range;
+                    var sz = g.MeasureString(rt, f);
+                    rxx = w - pad - sz.Width;
+                    g.DrawString(rt, f, b, new RectangleF(rxx, y, sz.Width + 2, rh - Theme.P(2)), FmtL);
+                }
+                using (var f = Theme.F(10f, true)) using (var b = new SolidBrush(Theme.Ink))
+                    g.DrawString(it.Title, f, b, new RectangleF(tx, y, rxx - tx - Theme.P(8), rh - Theme.P(2)), FmtL);
+            }
+            else
+            {
+                float cs = Theme.P(18);
+                DrawColorCheck(g, new RectangleF(pad, y + (rh - cs) / 2 - Theme.P(1), cs, cs), it.Done, col, it.Kind == "t");
+                string right = it.Overdue ? "atrasada" : (it.Streak >= 2 ? it.Streak + "d · " : "") + range;
+                if (right.EndsWith(" · ")) right = right.Substring(0, right.Length - 3);
+                if (right != "")
+                    using (var f = Theme.F(8.5f, isCur)) using (var b = new SolidBrush(it.Overdue ? Theme.Late : isCur ? col : Theme.Muted))
+                    {
+                        var sz = g.MeasureString(right, f);
+                        rxx = w - pad - sz.Width;
+                        g.DrawString(right, f, b, new RectangleF(rxx, y, sz.Width + 2, rh - Theme.P(2)), FmtL);
+                    }
+                using (var f = Theme.F(10f, !it.Done)) using (var fs = new Font(f, FontStyle.Strikeout)) using (var b = new SolidBrush(it.Done ? Theme.Faint : Theme.Ink))
+                    g.DrawString(it.Title, it.Done ? fs : f, b, new RectangleF(tx, y, rxx - tx - Theme.P(8), rh - Theme.P(2)), FmtL);
+            }
+            Hit(row, key);
+        }
+
+        void Meter(Graphics g, RectangleF r, float frac, Color col)
+        {
+            frac = Math.Max(0, Math.Min(1, frac));
+            using (var path = Theme.Round(r, r.Height / 2)) using (var b = new SolidBrush(Alpha(col, 50))) g.FillPath(b, path);
+            if (frac > 0)
+                using (var path = Theme.Round(new RectangleF(r.X, r.Y, Math.Max(r.Height, r.Width * frac), r.Height), r.Height / 2)) using (var b = new SolidBrush(col)) g.FillPath(b, path);
+        }
+
+        RectangleF Button(Graphics g, float right, float y, string text, string key, Color fill, Color ink, bool outline)
+        {
+            float bw;
+            using (var f = Theme.F(8.5f, true)) bw = g.MeasureString(text, f).Width + Theme.P(20);
+            var r = new RectangleF(right - bw, y, bw, Theme.P(26));
+            using (var path = Theme.Round(r, r.Height / 2))
+            {
+                if (outline) { if (hoverKey == key) using (var b = new SolidBrush(Theme.Hover)) g.FillPath(b, path); using (var pen = new Pen(Theme.Line)) g.DrawPath(pen, path); }
+                else using (var b = new SolidBrush(hoverKey == key ? Alpha(fill, 220) : fill)) g.FillPath(b, path);
+            }
+            using (var f = Theme.F(8.5f, true)) using (var b = new SolidBrush(ink)) g.DrawString(text, f, b, r, FmtC);
+            Hit(r, key);
+            return r;
+        }
+
+        // Cartão "Agora": o bloco atual com o tempo que falta, ou o próximo do dia.
+        void PaintNow(Graphics g, RectangleF card, int nowMin)
+        {
+            var it = cur ?? upc;
+            if (it == null) return;
+            var col = it.Overdue ? Theme.Late : (it.Color == "" ? Theme.Accent : Model.ColorOf(it.Color));
+            using (var path = Theme.Round(card, Theme.P(14))) using (var b = new SolidBrush(Alpha(col, 34))) g.FillPath(b, path);
+            float x = card.X + Theme.P(12), iw = card.Width - Theme.P(24);
+            string lab = cur != null ? "AGORA" : "A SEGUIR · EM " + Model.Duration(it.Minutes - nowMin).ToUpper() + " (" + Model.HHMM(it.Minutes) + ")";
+            using (var f = Theme.F(7.5f, true)) using (var b = new SolidBrush(col)) g.DrawString(lab, f, b, x, card.Y + Theme.P(8));
+            using (var f = Theme.F(11.5f, true)) using (var b = new SolidBrush(Theme.Ink))
+                g.DrawString(it.Title, f, b, new RectangleF(x, card.Y + Theme.P(22), iw, Theme.P(24)), FmtL);
+            string note = it.Sub ?? "";
+            if (System.Text.RegularExpressions.Regex.IsMatch(note, @"^\d\d:\d\d")) { int dot = note.IndexOf(" · "); note = dot >= 0 ? note.Substring(dot + 3) : ""; }
+            if (cur != null)
+                note = "até " + Model.HHMM(cur.End) + " · faltam " + Model.Duration(cur.End - nowMin) + (note != "" ? " · " + note : "");
+            using (var f = Theme.F(8.5f)) using (var b = new SolidBrush(Theme.Muted))
+                g.DrawString(note, f, b, new RectangleF(x, card.Y + Theme.P(44), iw, Theme.P(18)), FmtL);
+            float by = card.Bottom - Theme.P(34);
+            if (cur != null) Meter(g, new RectangleF(x, by + Theme.P(10), iw * 0.42f, Theme.P(5)), (float)(nowMin - cur.Minutes) / Math.Max(1, cur.End - cur.Minutes), col);
+            float right = card.Right - Theme.P(10);
+            if (it.Kind == "h" && it.End - it.Minutes >= 45)
+                right = Button(g, right, by, "Foco " + FocusTimer.FocusMin + " min", "now:focus", col, Theme.Bg, false).X - Theme.P(6);
+            if (it.Kind != "e")
+                Button(g, right, by, "Feito ✓", "now:done", Theme.Surface, Theme.Ink, true);
+        }
+
+        // Cartão do timer de foco (redesenhado a cada segundo).
+        void PaintFocus(Graphics g, RectangleF card)
+        {
+            bool br = FocusTimer.OnBreak;
+            var col = br ? Model.ColorOf("verde") : Theme.Accent;
+            using (var path = Theme.Round(card, Theme.P(14))) using (var b = new SolidBrush(Alpha(col, 38))) g.FillPath(b, path);
+            float x = card.X + Theme.P(12);
+            using (var f = Theme.F(7.5f, true)) using (var b = new SolidBrush(col))
+                g.DrawString(br ? "PAUSA" : "FOCO · " + FocusTimer.Title.ToUpper(), f, b, new RectangleF(x, card.Y + Theme.P(8), card.Width - Theme.P(24), Theme.P(16)), FmtL);
+            var left = FocusTimer.End - DateTime.Now;
+            if (left.TotalSeconds < 0) left = TimeSpan.Zero;
+            int sec = (int)Math.Ceiling(left.TotalSeconds);
+            using (var f = Theme.Light(26f)) using (var b = new SolidBrush(Theme.Ink))
+                g.DrawString((sec / 60).ToString("00") + ":" + (sec % 60).ToString("00"), f, b, x - Theme.P(4), card.Y + Theme.P(22));
+            float right = card.Right - Theme.P(10);
+            right = Button(g, right, card.Y + Theme.P(30), "Encerrar", "focus:stop", Theme.Surface, Theme.Muted, true).X - Theme.P(6);
+            Button(g, right, card.Y + Theme.P(30), br ? "Pular pausa" : "+5 min", "focus:more", Theme.Surface, Theme.Ink, true);
+            Meter(g, new RectangleF(x, card.Bottom - Theme.P(30), card.Width - Theme.P(24), Theme.P(5)), 1f - (float)(left.TotalSeconds / FocusTimer.TotalSec), col);
+            int n = Model.FocusCount(DateTime.Today);
+            using (var f = Theme.F(8f)) using (var b = new SolidBrush(Theme.Muted))
+                g.DrawString((br ? "Levanta, bebe água, longe do celular." : "Celular longe. Só o estudo agora.") + (n > 0 ? "  Hoje: " + n + (n == 1 ? " bloco" : " blocos") : ""),
+                    f, b, new RectangleF(x, card.Bottom - Theme.P(22), card.Width - Theme.P(24), Theme.P(18)), FmtL);
         }
 
         void PaintStats(Graphics g, float w, float pad, DateTime today)
@@ -854,7 +973,7 @@ namespace Habitos
 
         void GoDay(DateTime d)
         {
-            if (d > DateTime.Today || d < Model.Start) { Editors.DayPreview(d); return; }
+            if (d > DateTime.Today.AddDays(14) || d < Model.Start) { Editors.DayPreview(d); return; }
             sel = d; mode = "dia"; Reload();
         }
 
@@ -869,7 +988,11 @@ namespace Habitos
                 if (k == "btn_plus") Editors.AskAdd(this, Cursor.Position, sel);
                 else if (k == "btn_menu") { var h = OpenMenu; if (h != null) h(); }
                 else if (k == "btn_prev") { if (sel > Model.Start) { sel = sel.AddDays(-1); Reload(); } }
-                else if (k == "btn_next") { if (sel < today) { sel = sel.AddDays(1); Reload(); } }
+                else if (k == "btn_next") { if (sel < today.AddDays(14)) { sel = sel.AddDays(1); Reload(); } }
+                else if (k == "now:done") { var it = cur ?? upc; if (it != null) { Model.Toggle(sel, it.Kind, it.Id); Program.SyncSoon(); } }
+                else if (k == "now:focus") { var it = cur ?? upc; if (it != null) { FocusTimer.Start(it.Title); Reload(); } }
+                else if (k == "focus:stop") { FocusTimer.Stop(); Reload(); }
+                else if (k == "focus:more") { if (FocusTimer.OnBreak) FocusTimer.Start(FocusTimer.Title); else FocusTimer.Add(5); Reload(); }
                 else if (k.StartsWith("tab_"))
                 {
                     mode = k.Substring(4);
@@ -893,7 +1016,7 @@ namespace Habitos
                 {
                     var parts = k.Split(':');
                     if (parts[1] == "e") Editors.Edit("e", parts[2]);
-                    else { Model.Toggle(sel, parts[1], parts[2]); Program.SyncSoon(); }
+                    else if (parts[1] == "t" || sel <= today) { Model.Toggle(sel, parts[1], parts[2]); Program.SyncSoon(); }
                 }
             }
             else if (e.Button == MouseButtons.Right && k.StartsWith("item:"))
@@ -905,10 +1028,72 @@ namespace Habitos
             if (Pinned) SendToBottom();
         }
 
+        void Shift(int dir)
+        {
+            var nd = sel.AddDays(dir);
+            if (nd < Model.Start || nd > DateTime.Today.AddDays(14)) return;
+            sel = nd; Reload();
+        }
+
+        protected override void OnMouseWheel(MouseEventArgs e)
+        {
+            base.OnMouseWheel(e);
+            if (mode == "dia") Shift(e.Delta > 0 ? -1 : 1);
+            else if (mode == "semana") { weekStart = weekStart.AddDays(e.Delta > 0 ? -7 : 7); Reload(); }
+            else if (mode == "mes") { monthStart = monthStart.AddMonths(e.Delta > 0 ? -1 : 1); Reload(); }
+        }
+
+        protected override bool ProcessCmdKey(ref Message msg, Keys keyData)
+        {
+            if (keyData == Keys.Left) { if (mode == "dia") Shift(-1); return true; }
+            if (keyData == Keys.Right) { if (mode == "dia") Shift(1); return true; }
+            if (keyData == Keys.Home) { sel = DateTime.Today; mode = "dia"; Reload(); return true; }
+            if (keyData == Keys.Add || keyData == Keys.Oemplus) { Editors.AskAdd(this, Cursor.Position, sel); return true; }
+            return base.ProcessCmdKey(ref msg, keyData);
+        }
+
         protected override void OnMouseDoubleClick(MouseEventArgs e)
         {
             base.OnMouseDoubleClick(e);
             if (e.Y < Theme.P(70) && HitKey(e.Location) == null) { sel = DateTime.Today; mode = "dia"; Reload(); }
+        }
+    }
+
+    // ===================== timer de foco (50 + 10) =====================
+
+    static class FocusTimer
+    {
+        public const int FocusMin = 50, BreakMin = 10;
+        public static DateTime End { get { long t; return long.TryParse(Settings.Get("focusEnd", "0"), out t) && t > 0 ? new DateTime(t) : DateTime.MinValue; } }
+        public static bool Active { get { return End > DateTime.MinValue; } }
+        public static bool OnBreak { get { return Settings.Get("focusPhase", "") == "pausa"; } }
+        public static string Title { get { return Settings.Get("focusTitle", "Foco"); } }
+        public static double TotalSec { get { return (OnBreak ? BreakMin : FocusMin) * 60.0; } }
+
+        public static void Start(string title)
+        {
+            Settings.Set("focusPhase", "foco"); Settings.Set("focusTitle", title);
+            Settings.Set("focusEnd", DateTime.Now.AddMinutes(FocusMin).Ticks.ToString());
+        }
+
+        public static void Add(int min) { if (Active) Settings.Set("focusEnd", End.AddMinutes(min).Ticks.ToString()); }
+
+        public static void Stop() { Settings.Set("focusEnd", "0"); Settings.Set("focusPhase", ""); }
+
+        // Se a fase acabou, passa pra próxima e devolve {título, texto} pra notificar.
+        public static string[] Check()
+        {
+            if (!Active || DateTime.Now < End) return null;
+            if (OnBreak)
+            {
+                Stop();
+                return new[] { "A pausa acabou", "Bora pro próximo bloco de " + FocusMin + " min. Clique em Foco no widget." };
+            }
+            Model.AddFocus(DateTime.Today);
+            int n = Model.FocusCount(DateTime.Today);
+            Settings.Set("focusPhase", "pausa");
+            Settings.Set("focusEnd", DateTime.Now.AddMinutes(BreakMin).Ticks.ToString());
+            return new[] { "Bloco de foco concluído ✓", "Pausa de " + BreakMin + " min: levanta, bebe água, longe do celular. Hoje: " + n + (n == 1 ? " bloco." : " blocos.") };
         }
     }
 
@@ -1276,9 +1461,11 @@ namespace Habitos
             var days = isNew ? new[] { 0, 1, 2, 3, 4, 5, 6 } : Model.Days(h);
             var pills = new CheckBox[7];
             for (int i = 0; i < 7; i++) pills[i] = f.Pill(Model.Dow1[i], days.Contains(i), 22 + i * 48, 168, 42);
-            f.Lbl("HORÁRIO (HH:MM, VAZIO = SEM HORÁRIO)", 22, 214);
-            var time = f.Box(Model.Str(h, "time"), 22, 236, 100);
-            var remind = f.Check("Lembrete no horário", Model.Bool(h, "remind", true), 200, 238);
+            f.Lbl("INÍCIO (HH:MM)", 22, 214);
+            var time = f.Box(Model.Str(h, "time"), 22, 236, 90);
+            f.Lbl("DURAÇÃO (MIN)", 128, 214);
+            var dur = f.Box(Model.L(h, "dur") > 0 ? Model.L(h, "dur").ToString() : "", 128, 236, 90, "ex.: 60");
+            var remind = f.Check("Lembrete", Model.Bool(h, "remind", true), 240, 238);
             f.Lbl("COR", 22, 282);
             string color = isNew ? Model.ColorKeys[new Random().Next(Model.ColorKeys.Length)] : Model.ColorKey(h);
             var swatches = new List<Panel>();
@@ -1311,7 +1498,10 @@ namespace Habitos
                 if (tm != "") tm = Model.HHMM(Model.ParseTime(tm));
                 var d = Enumerable.Range(0, 7).Where(i => pills[i].Checked).Cast<object>().ToArray();
                 if (d.Length == 0) { MessageBox.Show("Escolha pelo menos um dia."); return; }
+                int dm = 0;
+                if (dur.Text.Trim() != "" && (!int.TryParse(dur.Text.Trim(), out dm) || dm < 0 || dm > 720)) { MessageBox.Show("Duração em minutos (ex.: 60), ou deixe vazio."); return; }
                 if (isNew) { h["id"] = Model.NewId("h"); h["order"] = Model.NextOrder(); h["lead"] = 0; }
+                if (dm > 0) h["dur"] = dm; else h.Remove("dur");
                 if (tm != Model.Str(h, "time")) h.Remove("times");
                 if (note.Text.Trim() != Model.Str(h, "note")) h.Remove("notes");
                 h["title"] = t; h["note"] = note.Text.Trim(); h["days"] = d; h["time"] = tm; h["remind"] = remind.Checked; h["color"] = color;
@@ -1574,6 +1764,14 @@ namespace Habitos
                 tick = new Timer { Interval = 20000 };
                 tick.Tick += (s, e) => Tick();
                 tick.Start();
+                var focusTick = new Timer { Interval = 1000 };
+                focusTick.Tick += (s, e) =>
+                {
+                    var r = FocusTimer.Check();
+                    if (r != null) { Notify(r[0], r[1]); SyncSoon(); widget.Reload(); }
+                    else if (FocusTimer.Active && widget.Visible) widget.Invalidate();
+                };
+                focusTick.Start();
                 syncTimer = new Timer { Interval = 3 * 60 * 1000 };
                 syncTimer.Tick += (s, e) => Sync.Run();
                 syncTimer.Start();

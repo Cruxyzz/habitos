@@ -1,4 +1,12 @@
 {
-  "android": { "version": 9, "url": "https://raw.githubusercontent.com/Cruxyzz/habitos/main/releases/Habitos.apk", "notes": "Nova aba Dinheiro: mesada, limite por semana, gastos e metas" },
-  "windows": { "version": 9, "url": "https://raw.githubusercontent.com/Cruxyzz/habitos/main/releases/Habitos.exe", "notes": "Nova aba Dinheiro: mesada, limite por semana, gastos e metas" }
+  "android": {
+    "version": 10,
+    "url": "https://raw.githubusercontent.com/Cruxyzz/habitos/main/releases/Habitos.apk",
+    "notes": "Rotina de férias, cartão Agora, timer de foco 50+10, lista por horário e deslizar pra trocar de dia"
+  },
+  "windows": {
+    "version": 10,
+    "url": "https://raw.githubusercontent.com/Cruxyzz/habitos/main/releases/Habitos.exe",
+    "notes": "Rotina de férias, cartão Agora, timer de foco 50+10, lista por horário e deslizar pra trocar de dia"
+  }
 }

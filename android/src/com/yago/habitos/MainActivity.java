@@ -110,7 +110,10 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         String t = Model.today();
-        if (sel.compareTo(t) > 0) sel = t;
+        if (System.currentTimeMillis() - pausedAt > 15 * 60000L || sel.compareTo(Model.addDays(t, 14)) > 0) {
+            sel = t;
+            weekAnchor = Model.addDays(sel, -Model.dow(sel));
+        }
         render();
         Reminders.scheduleNext(this);
         WidgetProvider.refreshAll(this);
@@ -125,6 +128,8 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         Sync.listener = null;
+        stopTicker();
+        pausedAt = System.currentTimeMillis();
     }
 
     static int blend(int a, int b, float f) {
@@ -170,6 +175,7 @@ public class MainActivity extends Activity {
     String monthAnchor;       // qualquer data do mês mostrado
 
     void render() {
+        stopTicker();
         root.removeAllViews();
         final String today = Model.today();
         boolean isToday = sel.equals(today);
@@ -233,16 +239,36 @@ public class MainActivity extends Activity {
 
     // ---------------- Dia ----------------
 
+    String curId;              // item que está acontecendo agora (destacado na lista)
+    final android.os.Handler ui = new android.os.Handler();
+    Runnable ticker;
+    long pausedAt;
+
+    void stopTicker() {
+        if (ticker != null) ui.removeCallbacks(ticker);
+        ticker = null;
+        getWindow().clearFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+
+    int nowMinutes() {
+        Calendar now = Calendar.getInstance();
+        return now.get(Calendar.HOUR_OF_DAY) * 60 + now.get(Calendar.MINUTE);
+    }
+
     void renderDay(final String today) {
         boolean isToday = sel.equals(today);
         int[] prog = Model.progress(this, sel);
+        final List<Model.Item> items = Model.itemsFor(this, sel);
+        int nowMin = nowMinutes();
+        Model.Item cur = isToday ? Model.current(items, nowMin) : null;
+        curId = cur == null ? null : cur.kind + cur.id;
 
         LinearLayout hero = new LinearLayout(this);
         hero.setGravity(Gravity.CENTER_VERTICAL);
-        hero.setPadding(dp(18), dp(18), dp(18), dp(18));
+        hero.setPadding(dp(18), dp(16), dp(18), dp(16));
         hero.setBackground(round(SURFACE, dark ? 0 : LINE, 22));
         float frac = prog[1] == 0 ? 0 : (float) prog[0] / prog[1];
-        hero.addView(new Ring(this, frac), new LinearLayout.LayoutParams(dp(84), dp(84)));
+        hero.addView(new Ring(this, frac), new LinearLayout.LayoutParams(dp(76), dp(76)));
         LinearLayout ht = new LinearLayout(this);
         ht.setOrientation(LinearLayout.VERTICAL);
         ht.setPadding(dp(18), 0, 0, 0);
@@ -250,40 +276,41 @@ public class MainActivity extends Activity {
         String headline = prog[1] == 0 ? "Dia livre" : left == 0 ? "Tudo feito!" : prog[0] == 0 ? "Vamos começar" : "Faltam " + left;
         ht.addView(text(headline, 20, INK, MEDIUM));
         ht.addView(text(prog[0] + " de " + prog[1] + " hábitos e tarefas", 14, MUTED, REGULAR));
+        int fc = Model.focusCount(this, sel);
         int ps = Model.perfectStreak(this);
-        if (ps > 0) {
-            TextView st = text(ps + (ps == 1 ? " dia" : " dias") + " seguidos com tudo feito", 13, ACCENT, MEDIUM);
+        String extra = (fc > 0 ? fc + (fc == 1 ? " bloco de foco" : " blocos de foco") : "")
+                + (fc > 0 && ps > 0 ? " · " : "") + (ps > 0 ? ps + (ps == 1 ? " dia" : " dias") + " com tudo feito" : "");
+        if (!extra.isEmpty()) {
+            TextView st = text(extra, 13, ACCENT, MEDIUM);
             st.setPadding(0, dp(6), 0, 0);
             ht.addView(st);
         }
         hero.addView(ht, new LinearLayout.LayoutParams(0, WRAP, 1));
         root.addView(hero, lp(MATCH, WRAP, dp(16)));
 
+        View nc = Focus.active(this) ? focusCard() : isToday ? nowCard(items, nowMin) : null;
+        if (nc != null) root.addView(nc, lp(MATCH, WRAP, dp(10)));
+
         JSONObject nx = isToday ? Model.nextTask(this) : null;
-        if (nx != null) {
-            LinearLayout nc = new LinearLayout(this);
-            nc.setGravity(Gravity.CENTER_VERTICAL);
-            nc.setPadding(dp(16), dp(14), dp(16), dp(14));
-            nc.setBackground(round(SOFT, 0, 18));
-            LinearLayout nt = new LinearLayout(this);
-            nt.setOrientation(LinearLayout.VERTICAL);
-            TextView lab = text("A SEGUIR", 11, ACCENT, MEDIUM);
+        if (nx != null && !today.equals(nx.optString("date"))) {
+            LinearLayout dl = new LinearLayout(this);
+            dl.setGravity(Gravity.CENTER_VERTICAL);
+            dl.setPadding(dp(16), dp(12), dp(16), dp(12));
+            dl.setBackground(round(0, LINE, 16));
+            TextView lab = text("PRAZO", 11, MUTED, MEDIUM);
             lab.setLetterSpacing(0.1f);
-            nt.addView(lab);
-            TextView ntt = text(nx.optString("title"), 16, INK, MEDIUM);
-            ntt.setPadding(0, dp(2), 0, 0);
-            nt.addView(ntt);
-            nc.addView(nt, new LinearLayout.LayoutParams(0, WRAP, 1));
-            String d = nx.optString("date"), tm = nx.optString("time", "");
-            TextView w = text(Model.relDay(d) + (tm.isEmpty() ? "" : "\n" + tm), 13, ACCENT, MEDIUM);
-            w.setGravity(Gravity.END);
-            nc.addView(w);
-            root.addView(nc, lp(MATCH, WRAP, dp(10)));
+            dl.addView(lab, new LinearLayout.LayoutParams(dp(58), WRAP));
+            TextView tt = text(nx.optString("title"), 14, INK, MEDIUM);
+            tt.setSingleLine(true);
+            tt.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            dl.addView(tt, new LinearLayout.LayoutParams(0, WRAP, 1));
+            String tm = nx.optString("time", "");
+            dl.addView(text("  " + Model.relDay(nx.optString("date")) + (tm.isEmpty() ? "" : " " + tm), 13, ACCENT, MEDIUM));
+            root.addView(dl, lp(MATCH, WRAP, dp(10)));
         }
 
-        root.addView(weekStrip(today), lp(MATCH, WRAP, dp(18)));
+        root.addView(weekStrip(today), lp(MATCH, WRAP, dp(16)));
 
-        List<Model.Item> items = Model.itemsFor(this, sel);
         List<JSONObject> allHabits = Model.habits(this);
         if (allHabits.size() < 4 && isToday) {
             LinearLayout sc = new LinearLayout(this);
@@ -318,29 +345,307 @@ public class MainActivity extends Activity {
             }
             root.addView(sc, lp(MATCH, WRAP, dp(16)));
         }
+
+        // Cabeçalho da lista com a escolha de ordem
+        final boolean byTime = Model.prefs(this).getString("dayorder", "hora").equals("hora");
+        LinearLayout lh = new LinearLayout(this);
+        lh.setGravity(Gravity.CENTER_VERTICAL);
+        TextView lt = text(isToday ? "SEU DIA" : sel.compareTo(today) > 0 ? "PROGRAMAÇÃO" : "COMO FOI", 12, MUTED, MEDIUM);
+        lt.setLetterSpacing(0.08f);
+        lh.addView(lt, new LinearLayout.LayoutParams(0, WRAP, 1));
+        LinearLayout ord = new LinearLayout(this);
+        ord.setPadding(dp(3), dp(3), dp(3), dp(3));
+        ord.setBackground(round(dark ? SURFACE : 0xFFECEFEC, 0, 99));
+        String[] ok = {"hora", "tipo"}, on = {"Horário", "Tipo"};
+        for (int i = 0; i < 2; i++) {
+            final String k = ok[i];
+            boolean sl = byTime == (i == 0);
+            TextView t = text(on[i], 12, sl ? INK : MUTED, MEDIUM);
+            t.setPadding(dp(12), dp(5), dp(12), dp(5));
+            if (sl) t.setBackground(round(dark ? 0xFF2A333A : 0xFFFFFFFF, 0, 99));
+            t.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                Model.prefs(MainActivity.this).edit().putString("dayorder", k).apply(); render(); } });
+            ord.addView(t);
+        }
+        lh.addView(ord);
+        root.addView(lh, lp(MATCH, WRAP, dp(22)));
+
         if (items.isEmpty()) {
             TextView em = text("Nada pra este dia.\nToque em + pra criar um compromisso, hábito ou tarefa.", 15, MUTED, REGULAR);
             em.setGravity(Gravity.CENTER);
             em.setPadding(0, dp(28), 0, dp(12));
             root.addView(em, lp(MATCH, WRAP, 0));
-        }
-        String[] names = {"Atrasadas", "Compromissos", "Hábitos", "Tarefas"};
-        for (int g = 0; g < names.length; g++) {
-            int cnt = 0, done = 0;
-            for (Model.Item it : items) if (groupOf(it) == g) { cnt++; if (it.done) done++; }
-            if (cnt == 0) continue;
-            LinearLayout gh = new LinearLayout(this);
-            gh.setGravity(Gravity.CENTER_VERTICAL);
-            TextView gt = text(names[g].toUpperCase(), 12, g == 0 ? LATE : MUTED, MEDIUM);
-            gt.setLetterSpacing(0.08f);
-            gh.addView(gt, new LinearLayout.LayoutParams(0, WRAP, 1));
-            if (g != 1) gh.addView(text(done + "/" + cnt, 12, MUTED, REGULAR));
-            root.addView(gh, lp(MATCH, WRAP, dp(24)));
-            for (Model.Item it : items) if (groupOf(it) == g)
-                root.addView(g == 1 ? eventRow(it, isToday) : row(it), lp(MATCH, WRAP, dp(8)));
+        } else if (byTime) {
+            renderTimeline(items, isToday, nowMin);
+        } else {
+            String[] names = {"Atrasadas", "Compromissos", "Hábitos", "Tarefas"};
+            for (int g = 0; g < names.length; g++) {
+                int cnt = 0, done = 0;
+                for (Model.Item it : items) if (groupOf(it) == g) { cnt++; if (it.done) done++; }
+                if (cnt == 0) continue;
+                root.addView(sectionHead(names[g], g == 0 ? LATE : MUTED, g != 1 ? done + "/" + cnt : null), lp(MATCH, WRAP, dp(18)));
+                for (Model.Item it : items) if (groupOf(it) == g)
+                    root.addView(g == 1 ? eventRow(it, isToday) : row(it, false), lp(MATCH, WRAP, dp(8)));
+            }
         }
 
-        if (sel.compareTo(Model.START) >= 0) root.addView(weekSummary(today), lp(MATCH, WRAP, dp(30)));
+        TextView hint = text("Toque pra marcar · segure pra editar · deslize pro lado pra trocar de dia", 12, MUTED, REGULAR);
+        hint.setGravity(Gravity.CENTER);
+        root.addView(hint, lp(MATCH, WRAP, dp(18)));
+
+        if (sel.compareTo(Model.START) >= 0 && sel.compareTo(today) <= 0) root.addView(weekSummary(today), lp(MATCH, WRAP, dp(24)));
+    }
+
+    View sectionHead(String name, int color, String right) {
+        LinearLayout gh = new LinearLayout(this);
+        gh.setGravity(Gravity.CENTER_VERTICAL);
+        TextView gt = text(name.toUpperCase(), 12, color, MEDIUM);
+        gt.setLetterSpacing(0.08f);
+        gh.addView(gt, new LinearLayout.LayoutParams(0, WRAP, 1));
+        if (right != null) gh.addView(text(right, 12, MUTED, REGULAR));
+        return gh;
+    }
+
+    /** Lista em ordem de horário, com uma linha marcando a hora atual. */
+    void renderTimeline(List<Model.Item> items, boolean isToday, int nowMin) {
+        java.util.ArrayList<Model.Item> late = new java.util.ArrayList<>(), timed = new java.util.ArrayList<>(), free = new java.util.ArrayList<>();
+        for (Model.Item it : items) {
+            if (it.overdue) late.add(it);
+            else if (it.minutes >= 0) timed.add(it);
+            else free.add(it);
+        }
+        if (!late.isEmpty()) {
+            root.addView(sectionHead("Atrasadas", LATE, null), lp(MATCH, WRAP, dp(14)));
+            for (Model.Item it : late) root.addView(row(it, false), lp(MATCH, WRAP, dp(8)));
+        }
+        boolean nowShown = !isToday;
+        int top = dp(10);
+        for (Model.Item it : timed) {
+            if (!nowShown && it.minutes > nowMin) { root.addView(nowLine(nowMin), lp(MATCH, WRAP, dp(10))); nowShown = true; }
+            root.addView("e".equals(it.kind) ? eventRow(it, isToday) : row(it, true), lp(MATCH, WRAP, top));
+            top = dp(8);
+        }
+        if (!nowShown && !timed.isEmpty()) root.addView(nowLine(nowMin), lp(MATCH, WRAP, dp(10)));
+        if (!free.isEmpty()) {
+            int cnt = 0, done = 0;
+            for (Model.Item it : free) { cnt++; if (it.done) done++; }
+            root.addView(sectionHead("Sem horário", MUTED, done + "/" + cnt), lp(MATCH, WRAP, dp(20)));
+            for (Model.Item it : free) root.addView(row(it, false), lp(MATCH, WRAP, dp(8)));
+        }
+    }
+
+    View nowLine(int nowMin) {
+        LinearLayout l = new LinearLayout(this);
+        l.setGravity(Gravity.CENTER_VERTICAL);
+        TextView t = text("agora · " + Model.hhmm(nowMin), 12, ACCENT, MEDIUM);
+        t.setPadding(dp(4), 0, dp(10), 0);
+        l.addView(t);
+        View line = new View(this);
+        line.setBackground(round(ACCENT, 0, 1));
+        l.addView(line, new LinearLayout.LayoutParams(0, dp(2), 1));
+        return l;
+    }
+
+    int itemColor(Model.Item it) {
+        if (it.overdue) return LATE;
+        return it.color.isEmpty() ? ACCENT : Model.color(it.color, dark);
+    }
+
+    TextView action(String s, int fill, int ink, int stroke) {
+        TextView b = text(s, 14, ink, MEDIUM);
+        b.setGravity(Gravity.CENTER);
+        b.setPadding(dp(16), dp(10), dp(16), dp(10));
+        b.setBackground(round(fill, stroke, 99));
+        return b;
+    }
+
+    /** Cartão "Agora": o bloco atual com o tempo que falta, ou o próximo do dia. */
+    View nowCard(List<Model.Item> items, int nowMin) {
+        final Model.Item cur = Model.current(items, nowMin);
+        final Model.Item nx = Model.upcoming(items, nowMin);
+        final Model.Item main = cur != null ? cur : nx;
+        if (main == null) return null;
+        int col = itemColor(main);
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(18), dp(16), dp(18), dp(16));
+        c.setBackground(round(blend(col, SURFACE, dark ? 0.16f : 0.10f), 0, 22));
+
+        String lab = cur != null ? "AGORA" : "A SEGUIR · em " + Model.duration(main.minutes - nowMin) + " (" + Model.hhmm(main.minutes) + ")";
+        TextView l = text(lab, 11, col, MEDIUM);
+        l.setLetterSpacing(0.1f);
+        c.addView(l);
+        TextView tt = text(main.title, 21, INK, MEDIUM);
+        tt.setPadding(0, dp(4), 0, 0);
+        c.addView(tt);
+        String note = main.sub == null ? "" : main.sub;
+        int dot = note.indexOf(" · ");
+        if (note.matches("^\\d\\d:\\d\\d.*")) note = dot >= 0 ? note.substring(dot + 3) : "";
+        if (!note.isEmpty()) {
+            TextView nt = text(note, 14, MUTED, REGULAR);
+            nt.setPadding(0, dp(2), 0, 0);
+            c.addView(nt);
+        }
+        if (cur != null) {
+            float f = (float) (nowMin - cur.minutes) / Math.max(1, cur.end - cur.minutes);
+            c.addView(new Meter(this, f, col), lp(MATCH, dp(6), dp(12)));
+            TextView rem = text("até " + Model.hhmm(cur.end) + " · faltam " + Model.duration(cur.end - nowMin)
+                    + (nx != null ? "   ·   depois: " + nx.title + " às " + Model.hhmm(nx.minutes) : ""), 12, MUTED, REGULAR);
+            rem.setPadding(0, dp(6), 0, 0);
+            c.addView(rem);
+        }
+        LinearLayout btns = new LinearLayout(this);
+        boolean any = false;
+        if (!"e".equals(main.kind)) {
+            TextView done = action("Feito ✓", 0, INK, LINE);
+            done.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+                Model.toggle(MainActivity.this, sel, main.kind, main.id);
+                Toast.makeText(MainActivity.this, main.title + " ✓", Toast.LENGTH_SHORT).show();
+                changed();
+            } });
+            btns.addView(done);
+            any = true;
+        }
+        if ("h".equals(main.kind) && main.end - main.minutes >= 45) {
+            TextView fo = action("Começar foco " + Focus.FOCUS_MIN + " min", col, ON_ACCENT, 0);
+            fo.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+                Focus.start(MainActivity.this, main.title);
+                render();
+            } });
+            LinearLayout.LayoutParams fl = new LinearLayout.LayoutParams(WRAP, WRAP);
+            fl.leftMargin = dp(8);
+            btns.addView(fo, any ? fl : new LinearLayout.LayoutParams(WRAP, WRAP));
+            any = true;
+        }
+        if (any) c.addView(btns, lp(MATCH, WRAP, dp(14)));
+        return c;
+    }
+
+    /** Cartão do timer de foco, atualizado a cada segundo. */
+    View focusCard() {
+        final boolean br = Focus.onBreak(this);
+        final int col = br ? Model.color("verde", dark) : ACCENT;
+        LinearLayout c = new LinearLayout(this);
+        c.setOrientation(LinearLayout.VERTICAL);
+        c.setPadding(dp(18), dp(16), dp(18), dp(18));
+        c.setBackground(round(blend(col, SURFACE, dark ? 0.18f : 0.12f), 0, 22));
+        TextView l = text(br ? "PAUSA" : "FOCO · " + Focus.title(this).toUpperCase(), 11, col, MEDIUM);
+        l.setLetterSpacing(0.1f);
+        c.addView(l);
+        final TextView clock = text("--:--", 56, INK, DISPLAY);
+        clock.setLetterSpacing(-0.02f);
+        c.addView(clock);
+        final Meter m = new Meter(this, 0, col);
+        c.addView(m, lp(MATCH, dp(6), dp(4)));
+        int n = Model.focusCount(this, Model.today());
+        TextView sub = text((br ? "Levanta, bebe água, longe do celular." : "Celular longe. Só o estudo agora.")
+                + (n > 0 ? "  Hoje: " + n + (n == 1 ? " bloco" : " blocos") : ""), 13, MUTED, REGULAR);
+        sub.setPadding(0, dp(8), 0, 0);
+        c.addView(sub);
+
+        LinearLayout btns = new LinearLayout(this);
+        TextView b1 = action(br ? "Pular pausa" : "+5 min", 0, INK, LINE);
+        b1.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
+            if (br) Focus.start(MainActivity.this, Focus.title(MainActivity.this)); else Focus.addMinutes(MainActivity.this, 5);
+            render();
+        } });
+        btns.addView(b1);
+        TextView b2 = action("Encerrar", 0, MUTED, LINE);
+        b2.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { Focus.stop(MainActivity.this); render(); } });
+        LinearLayout.LayoutParams bl = new LinearLayout.LayoutParams(WRAP, WRAP);
+        bl.leftMargin = dp(8);
+        btns.addView(b2, bl);
+        c.addView(btns, lp(MATCH, WRAP, dp(14)));
+
+        if (!br) getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        ticker = new Runnable() { public void run() {
+            long left = Focus.end(MainActivity.this) - System.currentTimeMillis();
+            if (left <= 0) {
+                if (Focus.phaseEnded(MainActivity.this)) Sync.soon(MainActivity.this);
+                render();
+                return;
+            }
+            long sec = (left + 999) / 1000;
+            clock.setText(Model.pad((int) (sec / 60)) + ":" + Model.pad((int) (sec % 60)));
+            m.set(1f - (float) left / Focus.total(MainActivity.this));
+            ui.postDelayed(this, 1000);
+        } };
+        ticker.run();
+        return c;
+    }
+
+    /** Barra de progresso arredondada. */
+    class Meter extends View {
+        float f;
+        final int col;
+        final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Meter(Context c, float f, int col) { super(c); this.f = Math.max(0, Math.min(1, f)); this.col = col; }
+        void set(float v) { f = Math.max(0, Math.min(1, v)); invalidate(); }
+        @Override protected void onDraw(Canvas cv) {
+            float w = getWidth(), h = getHeight();
+            p.setColor((col & 0x00FFFFFF) | 0x33000000);
+            cv.drawRoundRect(new RectF(0, 0, w, h), h / 2, h / 2, p);
+            p.setColor(col);
+            if (f > 0) cv.drawRoundRect(new RectF(0, 0, Math.max(h, w * f), h), h / 2, h / 2, p);
+        }
+    }
+
+    // ---------------- deslizar pra trocar de dia ----------------
+
+    float downX, downY;
+    boolean swiping;
+
+    @Override
+    public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        if (!mode.equals("dia")) return super.dispatchTouchEvent(e);
+        switch (e.getActionMasked()) {
+            case android.view.MotionEvent.ACTION_DOWN:
+                downX = e.getX(); downY = e.getY(); swiping = false;
+                break;
+            case android.view.MotionEvent.ACTION_MOVE: {
+                float dx = e.getX() - downX, dy = e.getY() - downY;
+                if (!swiping && Math.abs(dx) > dp(28) && Math.abs(dx) > Math.abs(dy) * 1.8f) {
+                    swiping = true;
+                    android.view.MotionEvent c = android.view.MotionEvent.obtain(e);
+                    c.setAction(android.view.MotionEvent.ACTION_CANCEL);
+                    super.dispatchTouchEvent(c);
+                    c.recycle();
+                }
+                if (swiping) {
+                    root.setTranslationX(dx * 0.4f);
+                    root.setAlpha(1f - Math.min(0.5f, Math.abs(dx) / (float) root.getWidth()));
+                    return true;
+                }
+                break;
+            }
+            case android.view.MotionEvent.ACTION_UP:
+            case android.view.MotionEvent.ACTION_CANCEL:
+                if (swiping) {
+                    swiping = false;
+                    float dx = e.getX() - downX;
+                    if (e.getActionMasked() == android.view.MotionEvent.ACTION_UP && Math.abs(dx) > dp(80)) shiftDay(dx < 0 ? 1 : -1);
+                    else root.animate().translationX(0).alpha(1f).setDuration(160).start();
+                    return true;
+                }
+                break;
+        }
+        return super.dispatchTouchEvent(e);
+    }
+
+    void shiftDay(int dir) {
+        String nd = Model.addDays(sel, dir);
+        if (nd.compareTo(Model.START) < 0 || nd.compareTo(Model.addDays(Model.today(), 14)) > 0) {
+            root.animate().translationX(0).alpha(1f).setDuration(160).start();
+            Toast.makeText(this, dir < 0 ? "Sua rotina começa aqui" : "Dá pra ver até 2 semanas pra frente", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        sel = nd;
+        weekAnchor = Model.addDays(sel, -Model.dow(sel));
+        render();
+        root.setTranslationX(dir * dp(70));
+        root.setAlpha(0.2f);
+        root.animate().translationX(0).alpha(1f).setDuration(200).start();
     }
 
     View eventRow(final Model.Item it, boolean isToday) {
@@ -348,7 +653,8 @@ public class MainActivity extends Activity {
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setPadding(0, 0, dp(14), 0);
-        r.setBackground(round(SURFACE, dark ? 0 : LINE, 18));
+        boolean isCur = (it.kind + it.id).equals(curId);
+        r.setBackground(round(SURFACE, isCur ? col : (dark ? 0 : LINE), 18));
 
         View bar = new View(this);
         bar.setBackground(round(col, 0, 3));
@@ -1201,7 +1507,7 @@ public class MainActivity extends Activity {
         LinearLayout box = new LinearLayout(this);
         box.setGravity(Gravity.CENTER_VERTICAL);
         final boolean canPrev = Model.addDays(weekAnchor, 6).compareTo(Model.START) >= 0 && weekAnchor.compareTo(Model.START) > 0;
-        final boolean canNext = Model.addDays(weekAnchor, 7).compareTo(today) <= 0;
+        final boolean canNext = Model.addDays(weekAnchor, 7).compareTo(Model.addDays(today, 14)) <= 0;
         TextView prev = text("‹", 22, canPrev ? INK : LINE, REGULAR);
         prev.setGravity(Gravity.CENTER);
         prev.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
@@ -1210,7 +1516,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 7; i++) {
             final String d = Model.addDays(weekAnchor, i);
             int[] p = Model.progress(this, d);
-            boolean enabled = d.compareTo(Model.START) >= 0 && d.compareTo(today) <= 0;
+            boolean enabled = d.compareTo(Model.START) >= 0 && d.compareTo(Model.addDays(today, 14)) <= 0;
             DayCell cell = new DayCell(this, Model.DOW1[i], Model.parse(d).get(Calendar.DAY_OF_MONTH),
                     enabled && p[1] > 0 ? (float) p[0] / p[1] : 0, d.equals(sel), d.equals(today), enabled);
             if (enabled) cell.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { sel = d; render(); } });
@@ -1224,14 +1530,27 @@ public class MainActivity extends Activity {
         return box;
     }
 
-    View row(final Model.Item it) {
+    View row(final Model.Item it, boolean showTime) {
+        int col = itemColor(it);
+        boolean isCur = (it.kind + it.id).equals(curId);
         LinearLayout r = new LinearLayout(this);
         r.setGravity(Gravity.CENTER_VERTICAL);
         r.setMinimumHeight(dp(66));
-        r.setPadding(dp(16), dp(12), dp(14), dp(12));
-        r.setBackground(round(SURFACE, dark ? 0 : LINE, 18));
+        r.setPadding(showTime ? 0 : dp(16), dp(12), dp(14), dp(12));
+        GradientDrawable bg = round(SURFACE, isCur ? col : (dark ? 0 : LINE), 18);
+        if (isCur) bg.setStroke(dp(2), col);
+        r.setBackground(bg);
 
-        Check ck = new Check(this, it.done, it.overdue, "t".equals(it.kind), it.color.isEmpty() ? ACCENT : Model.color(it.color, dark));
+        if (showTime) {
+            LinearLayout times = new LinearLayout(this);
+            times.setOrientation(LinearLayout.VERTICAL);
+            times.setGravity(Gravity.CENTER_HORIZONTAL);
+            times.addView(text(it.minutes >= 0 ? Model.hhmm(it.minutes) : "", 14, it.done ? MUTED : INK, MEDIUM));
+            if (it.end >= 0) times.addView(text(Model.hhmm(it.end), 12, MUTED, REGULAR));
+            r.addView(times, new LinearLayout.LayoutParams(dp(62), WRAP));
+        }
+
+        Check ck = new Check(this, it.done, it.overdue, "t".equals(it.kind), col);
         r.addView(ck, new LinearLayout.LayoutParams(dp(26), dp(26)));
 
         LinearLayout txt = new LinearLayout(this);
@@ -1240,23 +1559,36 @@ public class MainActivity extends Activity {
         TextView t1 = text(it.title, 16, it.done ? MUTED : INK, MEDIUM);
         if (it.done) t1.setPaintFlags(t1.getPaintFlags() | Paint.STRIKE_THRU_TEXT_FLAG);
         txt.addView(t1);
-        if (it.sub != null && !it.sub.isEmpty()) {
-            TextView t2 = text(it.sub, 13, it.overdue ? LATE : MUTED, REGULAR);
+        String sub = it.sub == null ? "" : it.sub;
+        if (showTime && sub.matches("^\\d\\d:\\d\\d.*")) {
+            int dot = sub.indexOf(" · ");
+            sub = dot >= 0 ? sub.substring(dot + 3) : "";
+        }
+        if (!sub.isEmpty()) {
+            TextView t2 = text(sub, 13, it.overdue ? LATE : MUTED, REGULAR);
             t2.setPadding(0, dp(2), 0, 0);
             txt.addView(t2);
         }
         r.addView(txt, new LinearLayout.LayoutParams(0, WRAP, 1));
 
         if (it.streak >= 2) {
-            int sc = it.color.isEmpty() ? ACCENT : Model.color(it.color, dark);
-            TextView st = text(it.streak + " dias", 12, sc, MEDIUM);
+            TextView st = text(it.streak + " dias", 12, col, MEDIUM);
             st.setPadding(dp(10), dp(4), dp(10), dp(4));
-            st.setBackground(round((sc & 0x00FFFFFF) | 0x22000000, 0, 99));
+            st.setBackground(round((col & 0x00FFFFFF) | 0x22000000, 0, 99));
             r.addView(st);
         }
-        r.setOnClickListener(new View.OnClickListener() { public void onClick(View v) {
-            Model.toggle(MainActivity.this, sel, it.kind, it.id);
-            changed();
+        r.setOnClickListener(new View.OnClickListener() { public void onClick(final View v) {
+            if (!"t".equals(it.kind) && sel.compareTo(Model.today()) > 0) {
+                Toast.makeText(MainActivity.this, "Dá pra marcar quando o dia chegar", Toast.LENGTH_SHORT).show();
+                return;
+            }
+            v.performHapticFeedback(android.view.HapticFeedbackConstants.VIRTUAL_KEY);
+            v.animate().scaleX(0.96f).scaleY(0.96f).setDuration(80).withEndAction(new Runnable() { public void run() {
+                v.animate().scaleX(1f).scaleY(1f).setDuration(80).withEndAction(new Runnable() { public void run() {
+                    Model.toggle(MainActivity.this, sel, it.kind, it.id);
+                    changed();
+                } }).start();
+            } }).start();
         } });
         r.setOnLongClickListener(new View.OnLongClickListener() { public boolean onLongClick(View v) {
             if ("t".equals(it.kind)) editTask(Model.taskById(MainActivity.this, it.id));
@@ -1355,6 +1687,37 @@ public class MainActivity extends Activity {
         } });
         f.addView(timeBtn, new LinearLayout.LayoutParams(WRAP, WRAP));
 
+        f.addView(label("Duração (aparece como bloco no dia e libera o foco)"));
+        final int[] dur = {h.optInt("dur", 0)};
+        final int[] DUR = {0, 15, 30, 45, 60, 90, 120, 180, 240};
+        final String[] DURN = {"Sem", "15 min", "30 min", "45 min", "1 h", "1h30", "2 h", "3 h", "4 h"};
+        final LinearLayout durRow = new LinearLayout(this);
+        final Runnable[] drawDur = new Runnable[1];
+        drawDur[0] = new Runnable() { public void run() {
+            durRow.removeAllViews();
+            boolean match = false;
+            for (int v : DUR) if (v == dur[0]) match = true;
+            for (int i = 0; i < DUR.length; i++) {
+                final int k = DUR[i];
+                TextView p = pill(DURN[i], k == dur[0] || (!match && i == 0 && dur[0] == 0));
+                p.setPadding(dp(14), dp(8), dp(14), dp(8));
+                p.setOnClickListener(new View.OnClickListener() { public void onClick(View v) { dur[0] = k; drawDur[0].run(); } });
+                LinearLayout.LayoutParams l = new LinearLayout.LayoutParams(WRAP, WRAP);
+                l.setMargins(0, 0, dp(6), 0);
+                durRow.addView(p, l);
+            }
+            if (!match) {
+                TextView p = pill(Model.duration(dur[0]), true);
+                p.setPadding(dp(14), dp(8), dp(14), dp(8));
+                durRow.addView(p);
+            }
+        } };
+        drawDur[0].run();
+        android.widget.HorizontalScrollView hs = new android.widget.HorizontalScrollView(this);
+        hs.setHorizontalScrollBarEnabled(false);
+        hs.addView(durRow);
+        f.addView(hs);
+
         final Switch remind = new Switch(this);
         remind.setText("Lembrete no horário");
         remind.setTextColor(INK);
@@ -1404,6 +1767,7 @@ public class MainActivity extends Activity {
                     if (!note.getText().toString().trim().equals(h.optString("note", ""))) h.remove("notes");
                     h.put("title", t).put("note", note.getText().toString().trim()).put("days", d)
                             .put("time", time[0]).put("remind", remind.isChecked()).put("color", color[0]);
+                    if (dur[0] > 0) h.put("dur", dur[0]); else h.remove("dur");
                 } catch (JSONException ignored) { }
                 Model.putHabit(MainActivity.this, h);
                 dlg.dismiss();
