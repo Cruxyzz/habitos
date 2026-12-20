@@ -1,8 +1,11 @@
 // Sincronização do app Hábitos (celular + PC).
 // Guarda os dados num arquivo "habitos-dados.json" no seu Google Drive.
 // Cada app envia o que tem; o script junta tudo (vale a alteração mais recente de cada item) e devolve o resultado.
+// Também junta o arquivo "habitos-claude.json", onde o Claude escreve mudanças de rotina que você pediu.
+// Se você mudar o mesmo item depois pelo app, a sua mudança vale, porque é mais recente.
 
 var FILE_NAME = 'habitos-dados.json';
+var CLAUDE_FILE_NAME = 'habitos-claude.json';
 
 function doGet(e) {
   return json_(handle_(null));
@@ -25,8 +28,10 @@ function handle_(incoming) {
     var file = getFile_();
     var stored = {};
     try { stored = JSON.parse(file.getBlob().getDataAsString() || '{}'); } catch (err) { stored = {}; }
-    var merged = merge_(stored, incoming || {});
-    if (incoming) file.setContent(JSON.stringify(merged));
+    var claude = readClaude_();
+    var merged = merge_(merge_(stored, claude), incoming || {});
+    var changed = JSON.stringify(merged) !== JSON.stringify(stored);
+    if (incoming || changed) file.setContent(JSON.stringify(merged));
     return { ok: true, state: merged, serverTime: Date.now() };
   } finally {
     lock.releaseLock();
@@ -46,6 +51,16 @@ function merge_(a, b) {
   return out;
 }
 
+function readClaude_() {
+  try {
+    var it = DriveApp.getFilesByName(CLAUDE_FILE_NAME);
+    if (!it.hasNext()) return {};
+    return JSON.parse(it.next().getBlob().getDataAsString() || '{}');
+  } catch (err) {
+    return {};
+  }
+}
+
 function getFile_() {
   var it = DriveApp.getFilesByName(FILE_NAME);
   if (it.hasNext()) return it.next();
@@ -59,5 +74,6 @@ function json_(obj) {
 // Rode esta função uma vez pelo editor para autorizar o acesso ao Drive.
 function autorizar() {
   getFile_();
-  Logger.log('Pronto! Agora faça Implantar > Nova implantação > App da Web.');
+  readClaude_();
+  Logger.log('Pronto! Agora faça Implantar > Gerenciar implantações > Editar > Nova versão.');
 }
