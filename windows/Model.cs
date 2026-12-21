@@ -926,6 +926,8 @@ namespace Habitos
         static readonly JavaScriptSerializer Json = new JavaScriptSerializer { MaxJsonLength = int.MaxValue };
         static bool running, again;
         public static string Status = "";
+        /** Se a última sincronização trouxe algo novo. */
+        public static bool Changed;
         public static event Action<bool, string> Finished;
 
         public static void Run()
@@ -936,12 +938,15 @@ namespace Habitos
             System.Threading.ThreadPool.QueueUserWorkItem(_ =>
             {
                 bool ok = false; string msg;
+                Changed = false;
                 try
                 {
-                    var resp = Post(url, Model.ToJson());
+                    var body = Model.ToJson();
+                    var resp = Post(url, body);
                     var r = Json.DeserializeObject(resp) as Dictionary<string, object>;
                     if (r == null || !Model.Bool(r, "ok", false)) throw new Exception(r == null ? "resposta inválida" : Model.Str(r, "error"));
                     Model.MergeIn((Dictionary<string, object>)r["state"]);
+                    Changed = Model.ToJson() != body;
                     ok = true;
                     msg = "Sincronizado às " + DateTime.Now.ToString("HH:mm");
                 }

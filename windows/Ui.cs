@@ -1759,7 +1759,10 @@ namespace Habitos
                 wmenu.Items.Add("Procurar atualização", null, (s, e) => { if (checkUpdateRef != null) checkUpdateRef(); Notify("Hábitos", "Procurando atualização… Se houver, o app reabre sozinho."); });
                 widget.OpenMenu += () => wmenu.Show(Cursor.Position);
 
-                Sync.Finished += (ok, msg) => { if (widget.IsHandleCreated) widget.BeginInvoke((Action)(() => { tray.Text = Trunc("Hábitos · " + msg); })); };
+                Sync.Finished += (ok, msg) => { if (widget.IsHandleCreated) widget.BeginInvoke((Action)(() => { tray.Text = Trunc("Hábitos · " + msg); if (Sync.Changed) widget.Reload(); })); };
+                // Ao passar o mouse ou clicar no widget, busca mudanças na hora.
+                widget.MouseEnter += (s, e) => Sync.Run();
+                widget.Activated += (s, e) => Sync.Run();
 
                 tick = new Timer { Interval = 20000 };
                 tick.Tick += (s, e) => Tick();
@@ -1772,7 +1775,7 @@ namespace Habitos
                     else if (FocusTimer.Active && widget.Visible) widget.Invalidate();
                 };
                 focusTick.Start();
-                syncTimer = new Timer { Interval = 3 * 60 * 1000 };
+                syncTimer = new Timer { Interval = 10 * 1000 }; // busca mudanças a cada 10 s
                 syncTimer.Tick += (s, e) => Sync.Run();
                 syncTimer.Start();
                 soonTimer = new Timer { Interval = 2500 };

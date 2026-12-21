@@ -1,12 +1,12 @@
 {
   "android": {
-    "version": 10,
+    "version": 11,
     "url": "https://raw.githubusercontent.com/Cruxyzz/habitos/main/releases/Habitos.apk",
-    "notes": "Rotina de férias, cartão Agora, timer de foco 50+10, lista por horário e deslizar pra trocar de dia"
+    "notes": "Sincroniza sozinho: mudanças aparecem em até 10 s com o app aberto, ao desbloquear o celular e ao passar o mouse no widget"
   },
   "windows": {
-    "version": 10,
+    "version": 11,
     "url": "https://raw.githubusercontent.com/Cruxyzz/habitos/main/releases/Habitos.exe",
-    "notes": "Rotina de férias, cartão Agora, timer de foco 50+10, lista por horário e deslizar pra trocar de dia"
+    "notes": "Sincroniza sozinho: mudanças aparecem em até 10 s com o app aberto, ao desbloquear o celular e ao passar o mouse no widget"
   }
 }
