@@ -120,7 +120,9 @@ public class MainActivity extends Activity {
         Sync.listener = new Sync.Done() {
             public void run(boolean ok, String msg) { if (!isFinishing()) render(); }
         };
-        Sync.now(this, null);
+        Sync.schedulePeriodic(this);
+        ui.removeCallbacks(syncLoop);
+        syncLoop.run();
         Updater.check(this, new Updater.Cb() { public void run() { if (!isFinishing()) render(); } });
     }
 
@@ -128,6 +130,7 @@ public class MainActivity extends Activity {
     protected void onPause() {
         super.onPause();
         Sync.listener = null;
+        ui.removeCallbacks(syncLoop);
         stopTicker();
         pausedAt = System.currentTimeMillis();
     }
@@ -243,6 +246,11 @@ public class MainActivity extends Activity {
     final android.os.Handler ui = new android.os.Handler();
     Runnable ticker;
     long pausedAt;
+    /** Busca mudanças a cada 10 s enquanto o app está aberto. */
+    final Runnable syncLoop = new Runnable() { public void run() {
+        Sync.now(MainActivity.this, null);
+        ui.postDelayed(this, Sync.OPEN_INTERVAL);
+    } };
 
     void stopTicker() {
         if (ticker != null) ui.removeCallbacks(ticker);

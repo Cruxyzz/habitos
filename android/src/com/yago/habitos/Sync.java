@@ -1,6 +1,9 @@
 package com.yago.habitos;
 
+import android.app.AlarmManager;
+import android.app.PendingIntent;
 import android.content.Context;
+import android.content.Intent;
 import android.os.Handler;
 import android.os.Looper;
 
@@ -16,6 +19,11 @@ import java.net.URL;
 public final class Sync {
 
     public interface Done { void run(boolean ok, String msg); }
+
+    /** Ação do alarme que busca mudanças em segundo plano. */
+    static final String ACTION_PERIODIC = "com.yago.habitos.SYNC";
+    /** Intervalo da busca enquanto o app está aberto. */
+    static final long OPEN_INTERVAL = 10 * 1000L;
 
     private static boolean running, again;
     private static final Handler main = new Handler(Looper.getMainLooper());
@@ -46,7 +54,7 @@ public final class Sync {
         }
         new Thread(new Runnable() {
             public void run() {
-                boolean ok = false;
+                boolean ok = false, changed = false;
                 String msg;
                 try {
                     String body;
@@ -54,14 +62,19 @@ public final class Sync {
                     String resp = post(u, body);
                     JSONObject r = new JSONObject(resp);
                     if (!r.optBoolean("ok")) throw new Exception(r.optString("error", "Resposta inválida"));
-                    Model.mergeIn(c, r.getJSONObject("state"));
+                    String after;
+                    synchronized (Model.class) {
+                        Model.mergeIn(c, r.getJSONObject("state"));
+                        after = Model.get(c).toString();
+                    }
+                    changed = !after.equals(body);
                     ok = true;
                     msg = "Sincronizado às " + new java.text.SimpleDateFormat("HH:mm").format(new java.util.Date());
                 } catch (Exception e) {
                     msg = "Falha ao sincronizar: " + (e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage());
                 }
                 Model.prefs(c).edit().putString("sync_status", msg).apply();
-                final boolean fok = ok;
+                final boolean fok = ok, fchanged = changed;
                 final String fmsg = msg;
                 boolean rerun;
                 synchronized (Sync.class) { running = false; rerun = again; again = false; }
@@ -70,12 +83,23 @@ public final class Sync {
                         WidgetProvider.refreshAll(c);
                         Reminders.scheduleNext(c);
                         if (done != null) done.run(fok, fmsg);
-                        if (listener != null) listener.run(fok, fmsg);
+                        // Só redesenha a tela quando chegou algo novo, para não perder a rolagem a cada busca.
+                        if (fchanged && listener != null) listener.run(fok, fmsg);
                     }
                 });
                 if (rerun) now(c, null);
             }
         }).start();
+    }
+
+    /** Agenda a busca em segundo plano a cada ~15 min (o Android agrupa com outros alarmes para poupar bateria). */
+    public static void schedulePeriodic(Context ctx) {
+        Context c = ctx.getApplicationContext();
+        Intent it = new Intent(c, AlarmReceiver.class).setAction(ACTION_PERIODIC);
+        PendingIntent pi = PendingIntent.getBroadcast(c, 7, it, PendingIntent.FLAG_UPDATE_CURRENT);
+        AlarmManager am = (AlarmManager) c.getSystemService(Context.ALARM_SERVICE);
+        am.setInexactRepeating(AlarmManager.RTC, System.currentTimeMillis() + AlarmManager.INTERVAL_FIFTEEN_MINUTES,
+                AlarmManager.INTERVAL_FIFTEEN_MINUTES, pi);
     }
 
     /** Ouvinte da tela principal, para redesenhar quando chegam dados. */
